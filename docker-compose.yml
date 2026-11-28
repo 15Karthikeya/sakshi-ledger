@@ -1,0 +1,21 @@
+services:
+  sakshi:
+    build: .
+    init: true
+    ports:
+      - "3000:3000"
+    environment:
+      SARVAM_API_KEY: "${SARVAM_API_KEY:-}"
+      SARVAM_BASE_URL: "${SARVAM_BASE_URL:-https://api.sarvam.ai}"
+      SARVAM_STT_MODEL: "${SARVAM_STT_MODEL:-saaras:v4}"
+      SARVAM_STT_MODE: "${SARVAM_STT_MODE:-codemix}"
+      SARVAM_TTS_MODEL: "${SARVAM_TTS_MODEL:-bulbul:v4-flash}"
+      SARVAM_SPEAKER_TE: "${SARVAM_SPEAKER_TE:-kavitha_te_conversation}"
+      SARVAM_SPEAKER_HI: "${SARVAM_SPEAKER_HI:-roopa_hi_conversational}"
+      SARVAM_SPEAKER_EN: "${SARVAM_SPEAKER_EN:-sanchita_en_companion}"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s

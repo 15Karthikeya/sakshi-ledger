@@ -1,0 +1,23 @@
+@import url("https://fonts.googleapis.com/css2?family=Noto+Sans+Telugu:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&display=swap");
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root { height: 100%; }
+body { background: #FAF7F0; color: #1B1F1C; font-family: "Noto Sans Telugu", "Noto Sans Devanagari", "Nirmala UI", system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+button { min-height: 56px; }
+.pulse-ring { animation: pulse 1.4s ease-out infinite; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(20,83,45,.45); } 100% { box-shadow: 0 0 0 28px rgba(20,83,45,0); } }
+@media (prefers-reduced-motion: reduce) { .pulse-ring { animation: none; } }
+
+@media print {
+  body * { visibility: hidden; }
+  #statement-print, #statement-print * { visibility: visible; }
+  html, body, #root, #root > div { height: auto; background: white; }
+  #root > div { display: block; max-width: none; }
+  #root main, #statement-print > div { overflow: visible; }
+  #statement-print { width: 100%; padding: 0; margin: 0; border: none; }
+  #statement-print tr { break-inside: avoid; }
+  #statement-print thead { display: table-header-group; }
+  .no-print { display: none !important; }
+}
