@@ -1,83 +1,265 @@
 import { useEffect, useMemo, useState } from "react";
-import { isoDate, shortDate } from "../domain/dates";
+import { isoDate, shortDate, validDate } from "../domain/dates";
 import { formatINR } from "../domain/money";
-import { buildStatement, defaultRange, statementToText, whatsappUrl } from "../domain/statement";
+import {
+  balanceText,
+  buildStatement,
+  defaultRange,
+  statementToSpeech,
+  statementToText,
+  whatsappUrl,
+} from "../domain/statement";
 import { displayName } from "../domain/types";
-import { messages } from "../i18n/messages";
+import { ui } from "../i18n/ui";
+import { usePlayback } from "./usePlayback";
 import type { Shared } from "./shared";
 
-export default function Statement({ session, lang, employers, txs, kit, workerName, initialEmployer }: Shared & { initialEmployer?: string }) {
-  const [speaking, setSpeaking] = useState(false);
-  const [voiceError, setVoiceError] = useState(false);
-  useEffect(() => () => kit.tts.forEach((provider) => provider.stop()), [kit]);
+export default function Statement({
+  session,
+  lang,
+  employers,
+  txs,
+  kit,
+  workerName,
+  initialEmployer,
+}: Shared & { initialEmployer?: string }) {
+  const t = ui(lang),
+    today = isoDate(new Date());
   const [empId, setEmpId] = useState(initialEmployer ?? employers[0]?.id ?? "");
-  const today = isoDate(new Date());
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState(today);
-  useEffect(() => { if (initialEmployer) setEmpId(initialEmployer); }, [initialEmployer]);
-  useEffect(() => { if (!empId && employers[0]) setEmpId(employers[0].id); }, [employers, empId]);
-  useEffect(() => { if (empId) setFrom(defaultRange(txs, empId, today).from); }, [empId]); // eslint-disable-line react-hooks/exhaustive-deps
-
+  const [range, setRange] = useState({ employerId: "", from: "", to: today });
+  useEffect(() => {
+    if (initialEmployer) setEmpId(initialEmployer);
+  }, [initialEmployer]);
+  useEffect(() => {
+    if (!employers.some((e) => e.id === empId))
+      setEmpId(employers[0]?.id ?? "");
+  }, [employers, empId]);
   const employer = employers.find((e) => e.id === empId);
-  const st = useMemo(() => (employer && from && to && from <= to ? buildStatement({ txs, employer, workerName: workerName || "—", from, to, generatedOn: today }) : null), [txs, employer, from, to, workerName, today]);
-
-  async function hear() {
-    if (!employer) return;
-    const text = messages(lang).explain(employer.name, await session.ledger.summary({ employerId: employer.id, to }));
-    setVoiceError(false);
-    setSpeaking(true);
-    try { await kit.tts[0]?.speak(text, lang); }
-    catch { setVoiceError(true); }
-    finally { setSpeaking(false); }
-  }
-  const cell = (n: number | null) => (n === null ? "—" : formatINR(n));
-
-  if (!employers.length) return <p className="pt-6 text-ink/60">No records yet. Add an entry on the Speak tab first.</p>;
+  const from =
+    range.employerId === empId
+      ? range.from
+      : defaultRange(txs, empId, today).from;
+  const to = range.to;
+  const valid = validDate(from) && validDate(to) && from <= to;
+  const st = useMemo(
+    () =>
+      employer && valid
+        ? buildStatement({
+            txs,
+            employer,
+            workerName: workerName || "\u2014",
+            from,
+            to,
+            generatedOn: today,
+            lang,
+          })
+        : null,
+    [txs, employer, workerName, from, to, today, lang, valid],
+  );
+  const playback = usePlayback(
+    kit,
+    lang,
+    `${session.mode}:${empId}:${from}:${to}:${txs.length}`,
+  );
+  const [shareError, setShareError] = useState(false);
+  const cell = (n: number | null) => (n === null ? "\u2014" : formatINR(n));
+  if (!employers.length)
+    return <p className="empty-state">{t("No records")}</p>;
   return (
     <section className="pt-4">
-      <div className="no-print space-y-2">
-        <select aria-label="Employer" value={empId} onChange={(e) => setEmpId(e.target.value)} className="min-h-[56px] w-full rounded-lg border border-ink/30 bg-white px-3 text-base">
-          {employers.map((e) => <option key={e.id} value={e.id}>{displayName(e)}</option>)}
-        </select>
-        <div className="grid grid-cols-2 gap-2 text-sm">
-          <label>From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="min-h-[56px] w-full rounded border border-ink/30 bg-white px-2" /></label>
-          <label>To<input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="min-h-[56px] w-full rounded border border-ink/30 bg-white px-2" /></label>
+      <div className="no-print space-y-3">
+        <label className="field-label">
+          {t("Employer")}
+          <select value={empId} onChange={(e) => setEmpId(e.target.value)}>
+            {employers.map((e) => (
+              <option key={e.id} value={e.id}>
+                {displayName(e)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="field-label">
+            {t("From")}
+            <input
+              type="date"
+              value={from}
+              max={to || today}
+              onChange={(e) =>
+                setRange({ employerId: empId, from: e.target.value, to })
+              }
+            />
+          </label>
+          <label className="field-label">
+            {t("To")}
+            <input
+              type="date"
+              value={to}
+              max={today}
+              onChange={(e) =>
+                setRange({ employerId: empId, from, to: e.target.value })
+              }
+            />
+          </label>
         </div>
-        {from && to && from > to && <p role="alert">Choose an end date on or after the start date.</p>}
+        {!valid && (
+          <p role="alert" className="error-note">
+            {t("Invalid range")}
+          </p>
+        )}
       </div>
-
       {st && (
-        <article id="statement-print" className="mt-4 rounded-xl border border-ink/15 bg-white p-4 text-sm">
-          <h2 className="text-lg font-bold">Wage statement</h2>
-          <p>Worker: {st.workerName}</p>
-          <p>Employer: {displayName(st.employer)}</p>
-          <p>Period: {st.from} – {st.to}</p>
-          <p className="mt-2">Opening balance: <b>{formatINR(st.openingPaise)}</b></p>
-          <div className="overflow-x-auto">
-            <table className="mt-2 w-full text-left">
-              <thead><tr className="border-b border-ink/20"><th>Date</th><th>Description</th><th className="text-right">Earned</th><th className="pl-1 text-right">Paid</th><th className="pl-1 text-right">Balance</th></tr></thead>
-              <tbody>
-                {st.rows.map((r, i) => (
-                  <tr key={i} className="border-b border-ink/10"><td>{shortDate(r.date)}</td><td>{r.description}</td><td className="text-right">{cell(r.earnedPaise)}</td><td className="text-right">{cell(r.receivedPaise)}</td><td className="text-right">{formatINR(r.balancePaise)}</td></tr>
-                ))}
-              </tbody>
-            </table>
+        <>
+          <article
+            id="statement-print"
+            className="statement-card mt-5 rounded-2xl border border-ink/15 bg-white p-4"
+          >
+            <h2 className="text-xl font-bold">{t("Wage statement")}</h2>
+            <dl className="statement-meta">
+              <div>
+                <dt>{t("Worker")}</dt>
+                <dd>{st.workerName}</dd>
+              </div>
+              <div>
+                <dt>{t("Employer")}</dt>
+                <dd>{displayName(st.employer)}</dd>
+              </div>
+              <div>
+                <dt>{t("Period")}</dt>
+                <dd>
+                  {st.from} &ndash; {st.to}
+                </dd>
+              </div>
+            </dl>
+            <p className="my-3">
+              {t("Opening balance")}:{" "}
+              <b>{balanceText(st.openingPaise, lang)}</b>
+            </p>
+            <ol className="statement-mobile">
+              {st.rows.map((row, i) => (
+                <li key={i}>
+                  <div className="flex justify-between gap-3">
+                    <time dateTime={row.date}>{shortDate(row.date, lang)}</time>
+                    <span>{row.description}</span>
+                  </div>
+                  <dl className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        ["Earned", row.earnedPaise],
+                        ["Paid", row.receivedPaise],
+                        ["Balance", row.balancePaise],
+                      ] as const
+                    ).map(([label, value]) => (
+                      <div key={label}>
+                        <dt>{t(label)}</dt>
+                        <dd>{cell(value)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </li>
+              ))}
+            </ol>
+            <div
+              className="statement-scroll statement-desktop"
+              tabIndex={0}
+              role="region"
+              aria-label={t("Wage statement")}
+            >
+              <table className="w-full text-left text-sm">
+                <caption className="sr-only">
+                  {t("Period")}: {st.from} &ndash; {st.to}
+                </caption>
+                <thead>
+                  <tr>
+                    {["Date", "Description", "Earned", "Paid", "Balance"].map(
+                      (key, i) => (
+                        <th
+                          scope="col"
+                          key={key}
+                          className={i > 1 ? "text-right" : ""}
+                        >
+                          {t(key as "Date")}
+                        </th>
+                      ),
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {st.rows.map((r, i) => (
+                    <tr key={i}>
+                      <td>{shortDate(r.date, lang)}</td>
+                      <td>{r.description}</td>
+                      <td className="text-right">{cell(r.earnedPaise)}</td>
+                      <td className="text-right">{cell(r.receivedPaise)}</td>
+                      <td className="text-right">
+                        {formatINR(r.balancePaise)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <dl className="statement-totals">
+              <div>
+                <dt>{t("Period earned")}</dt>
+                <dd>{formatINR(st.totalEarnedPaise)}</dd>
+              </div>
+              <div>
+                <dt>{t("Period received")}</dt>
+                <dd>{formatINR(st.totalReceivedPaise)}</dd>
+              </div>
+              <div className="font-bold text-lg">
+                <dt>{t("Closing balance")}</dt>
+                <dd>{balanceText(st.closingPaise, lang)}</dd>
+              </div>
+            </dl>
+            <p className="mt-4 text-sm">
+              {t("Generated on")}: {st.generatedOn}
+            </p>
+            <p className="mt-2 text-sm font-semibold">{st.disclaimer}</p>
+          </article>
+          <div className="no-print mt-4 grid gap-3">
+            <button
+              className="secondary-button"
+              onClick={() =>
+                playback.speaking
+                  ? playback.stop()
+                  : void playback.speak(statementToSpeech(st))
+              }
+            >
+              {t(playback.speaking ? "Stop speech" : "Hear explanation")}
+            </button>
+            {playback.failed && (
+              <p role="alert" className="error-note">
+                {t("Speech unavailable")}
+              </p>
+            )}
+            <button
+              className="primary-button"
+              onClick={() => {
+                const tab = window.open(
+                  whatsappUrl(statementToText(st)),
+                  "_blank",
+                );
+                if (tab) {
+                  tab.opener = null;
+                  setShareError(false);
+                } else setShareError(true);
+              }}
+            >
+              {t("Share on WhatsApp")}
+            </button>
+            {shareError && (
+              <p role="alert" className="error-note">
+                {t("Share error")}
+              </p>
+            )}
+            <button className="secondary-button" onClick={() => window.print()}>
+              {t("Save PDF")}
+            </button>
+            <p className="text-sm text-ink/80">{t("Print help")}</p>
           </div>
-          <p className="mt-2">Total earned: {formatINR(st.totalEarnedPaise)} · Total received: {formatINR(st.totalReceivedPaise)}</p>
-          <p className="text-base font-bold">Closing balance: {formatINR(st.closingPaise)} {st.closingPaise < 0 ? "(advance)" : st.closingPaise === 0 ? "(settled)" : "(pending)"}</p>
-          <p className="mt-2 text-ink/70">Generated on {st.generatedOn}. {st.closingPaise > 0 ? `${formatINR(st.closingPaise)} remains payable.` : st.closingPaise < 0 ? `${formatINR(-st.closingPaise)} was paid in advance.` : "Wages are settled."}</p>
-          <p className="mt-2 font-semibold">{st.disclaimer}</p>
-        </article>
-      )}
-
-      {st && (
-        <div className="no-print mt-4 space-y-2">
-          <button className="w-full rounded-lg bg-green-100 font-semibold text-green-800" onClick={() => speaking ? kit.tts.forEach((provider) => provider.stop()) : void hear()}>{speaking ? "Stop speech" : "Hear explanation"}</button>
-          {voiceError && <p role="alert">Speech is unavailable. The explanation appears in the statement.</p>}
-          <button className="w-full rounded-lg bg-green-700 font-bold text-white" onClick={() => window.open(whatsappUrl(statementToText(st)), "_blank", "noopener")}>Share on WhatsApp</button>
-          <button className="w-full rounded-lg border-2 border-green-700 font-semibold text-green-700" onClick={() => window.print()}>Download PDF (print → Save as PDF)</button>
-          <p className="text-xs text-ink/60">PDF uses your browser’s print-to-PDF so Telugu/Hindi text renders correctly. WhatsApp opens a draft for you to send yourself; nothing is sent automatically.</p>
-        </div>
+        </>
       )}
     </section>
   );

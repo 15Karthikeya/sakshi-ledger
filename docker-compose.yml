@@ -13,8 +13,19 @@ services:
       SARVAM_SPEAKER_TE: "${SARVAM_SPEAKER_TE:-kavitha_te_conversation}"
       SARVAM_SPEAKER_HI: "${SARVAM_SPEAKER_HI:-roopa_hi_conversational}"
       SARVAM_SPEAKER_EN: "${SARVAM_SPEAKER_EN:-sanchita_en_companion}"
+      VOICE_IP_PER_MINUTE: "${VOICE_IP_PER_MINUTE:-40}"
+      VOICE_GLOBAL_PER_MINUTE: "${VOICE_GLOBAL_PER_MINUTE:-200}"
+      VOICE_DAILY_REQUESTS: "${VOICE_DAILY_REQUESTS:-1000}"
+      VOICE_CONCURRENCY: "${VOICE_CONCURRENCY:-8}"
+      TRUST_PROXY: "${TRUST_PROXY:-}"
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
       interval: 10s
       timeout: 3s
       retries: 3

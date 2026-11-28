@@ -1,0 +1,349 @@
+import { test, expect, type Page } from "@playwright/test";
+
+async function english(page: Page) {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("sakshi.lang"))
+      localStorage.setItem("sakshi.lang", "en-IN");
+    // Silence test speech and make playback deterministic. This is not an audio test.
+    Object.defineProperty(window, "speechSynthesis", {
+      value: {
+        cancel() {},
+        getVoices: () => [],
+        speak(u: SpeechSynthesisUtterance) {
+          queueMicrotask(() => {
+            u.onstart?.(new Event("start") as SpeechSynthesisEvent);
+            u.onend?.(new Event("end") as SpeechSynthesisEvent);
+          });
+        },
+      },
+    });
+  });
+  await page.goto("/");
+  await expect(page.getByLabel("Type your entry")).toBeVisible();
+}
+async function command(page: Page, text: string) {
+  await page.getByLabel("Type your entry").fill(text);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+}
+async function addWork(page: Page) {
+  await command(page, "Sharma ji five hundred fifty ka kaam kiya");
+  await command(page, "yes"); // add employer
+  await expect(page.getByRole("button", { name: "Yes, save" })).toBeVisible();
+  await page.getByRole("button", { name: "Yes, save" }).click();
+  await expect(page.locator(".balance-display")).toHaveText("₹550");
+}
+
+test("worker records compound amount, rejects invalid correction, pays, reloads and shares a consistent statement", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await english(page);
+  await addWork(page);
+  await command(page, "Sharma ji 600 ka kaam kiya");
+  await command(page, "minus 700");
+  await expect(page.getByRole("button", { name: "Yes, save" })).toHaveCount(0);
+  await command(page, "yes");
+  await expect(page.locator(".balance-display")).toHaveText("₹550");
+  await command(page, "cancel");
+  await command(page, "Sharma ji 200 mile");
+  await page.getByRole("button", { name: "Yes, save" }).click();
+  await expect(page.locator(".balance-display")).toHaveText("₹350");
+  await page.reload();
+  await expect(page.locator(".balance-display")).toHaveText("₹350");
+  await page.screenshot({
+    path: "test-results/speak-phone.png",
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "Ledger", exact: true }).click();
+  await expect(page.locator(".ledger-card")).toContainText("₹350 Pending");
+  await page.screenshot({
+    path: "test-results/ledger-phone.png",
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "Statement", exact: true }).click();
+  const statement = page.locator("#statement-print");
+  await expect(statement).toContainText("₹550");
+  await expect(statement).toContainText("₹200");
+  await expect(statement).toContainText("₹350 Pending");
+  await expect(statement).toContainText("Worker-Maintained Record");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en-IN");
+  await page.screenshot({
+    path: "test-results/statement-phone.png",
+    fullPage: true,
+  });
+  expect(errors).toEqual([]);
+});
+
+test("two real tabs refresh after a write and practice remains isolated", async ({
+  page,
+  context,
+}) => {
+  await english(page);
+  const second = await context.newPage();
+  await second.goto("/");
+  await expect(second.locator(".balance-display")).toHaveText("₹0");
+  await addWork(page);
+  await expect(second.locator(".balance-display")).toHaveText("₹550");
+  await page
+    .getByRole("button", { name: "Try practice mode", exact: true })
+    .click();
+  await expect(page.locator(".balance-display")).toHaveText("₹0");
+  await page
+    .getByRole("button", { name: "Exit practice", exact: true })
+    .click();
+  await expect(page.locator(".balance-display")).toHaveText("₹550");
+});
+
+test("selected language persists and consent traps focus then restores it", async ({
+  page,
+}) => {
+  await english(page);
+  await page.getByLabel("Language", { exact: true }).selectOption("hi-IN");
+  await expect(page.locator("html")).toHaveAttribute("lang", "hi-IN");
+  await page.getByRole("button", { name: "दबाकर बोलें", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "माइक्रोफ़ोन इस्तेमाल करें?" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "अभी नहीं" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(dialog.getByRole("button", { name: "अनुमति दें" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "दबाकर बोलें", exact: true }),
+  ).toBeFocused();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("lang", "hi-IN");
+  await page.screenshot({
+    path: "test-results/speak-hindi.png",
+    fullPage: true,
+  });
+});
+
+test("small phones, landscape and large text keep content inside the viewport", async ({
+  page,
+}) => {
+  await english(page);
+  for (const size of [
+    { width: 360, height: 740 },
+    { width: 320, height: 568 },
+    { width: 844, height: 390 },
+  ]) {
+    await page.setViewportSize(size);
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      )
+      .toBe(true);
+    await page
+      .getByRole("button", { name: "Tap and speak", exact: true })
+      .scrollIntoViewIfNeeded();
+    await expect(
+      page.getByRole("button", { name: "Tap and speak", exact: true }),
+    ).toBeInViewport();
+  }
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.addStyleTag({ content: "html { font-size: 200%; }" });
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    )
+    .toBe(true);
+  await page.screenshot({
+    path: "test-results/speak-large-text.png",
+    fullPage: true,
+  });
+});
+
+test("offline reload keeps the notebook available after shell installation", async ({
+  page,
+  context,
+}) => {
+  await english(page);
+  await addWork(page);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await expect
+    .poll(() => page.evaluate(() => !!navigator.serviceWorker.controller))
+    .toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator(".balance-display")).toHaveText("₹550");
+  await expect(
+    page.getByText("You’re offline.", { exact: false }),
+  ).toBeVisible();
+  await command(page, "Sharma ji 100 mile");
+  await page.getByRole("button", { name: "Yes, save" }).click();
+  await expect(page.locator(".balance-display")).toHaveText("₹450");
+  await context.setOffline(false);
+});
+
+test("simultaneous confirmations across tabs prompt for duplicates before a second write", async ({
+  page,
+  context,
+}) => {
+  await english(page);
+  await addWork(page);
+  const second = await context.newPage();
+  await second.goto("/");
+  await expect(second.getByLabel("Type your entry")).toBeVisible();
+  await command(page, "Sharma ji 600 ka kaam kiya");
+  await command(second, "Sharma ji 600 ka kaam kiya");
+  await Promise.all([
+    page.getByRole("button", { name: "Yes, save" }).click(),
+    second.getByRole("button", { name: "Yes, save" }).click(),
+  ]);
+  await expect(page.locator(".balance-display")).toHaveText("₹1,150");
+  await expect(second.locator(".balance-display")).toHaveText("₹1,150");
+  const rows = await page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const request = indexedDB.open("sakshi", 1);
+        request.onsuccess = () => {
+          const db = request.result;
+          const query = db
+            .transaction("transactions")
+            .objectStore("transactions")
+            .count();
+          query.onsuccess = () => {
+            resolve(query.result);
+            db.close();
+          };
+          query.onerror = () => reject(query.error);
+        };
+      }),
+  );
+  expect(rows).toBe(2);
+});
+
+test("denied microphone recovers to typing without starting another recognition provider", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    class DeniedRecognition {
+      onerror?: (event: { error: string }) => void;
+      start() {
+        queueMicrotask(() => this.onerror?.({ error: "not-allowed" }));
+      }
+      abort() {}
+      stop() {}
+    }
+    Object.defineProperty(window, "SpeechRecognition", {
+      value: DeniedRecognition,
+    });
+  });
+  await english(page);
+  await page
+    .getByRole("button", { name: "Tap and speak", exact: true })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Allow", exact: true })
+    .click();
+  await expect(page.getByRole("alert")).toContainText("permission denied");
+  await command(page, "Sharma ji 500 ka kaam kiya");
+  await expect(
+    page.getByRole("status").filter({ hasText: "is new" }),
+  ).toBeVisible();
+});
+
+test("Telugu labels fit and statement print output uses the same localized data", async ({
+  page,
+}) => {
+  await english(page);
+  await addWork(page);
+  await page.getByLabel("Language", { exact: true }).selectOption("te-IN");
+  await expect(page.locator("html")).toHaveAttribute("lang", "te-IN");
+  await expect(page.getByText("Saved. Sharma:", { exact: false })).toHaveCount(
+    0,
+  );
+  await expect(page.getByText("మీకు రావాల్సిన జీతం")).toBeVisible();
+  await page.screenshot({
+    path: "test-results/speak-telugu.png",
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "వివరాలు", exact: true }).click();
+  await expect(page.locator("#statement-print")).toContainText("ప్రారంభ బాకీ");
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator(".statement-mobile")).toBeHidden();
+  await expect(page.locator(".statement-desktop")).toBeVisible();
+  await page.pdf({
+    path: "test-results/statement-telugu.pdf",
+    format: "A4",
+    printBackground: true,
+  });
+  await page.screenshot({
+    path: "test-results/statement-telugu-print.png",
+    fullPage: true,
+  });
+});
+
+test("zero-key API rejects cross-site voice use and returns explicit API errors", async ({
+  request,
+}) => {
+  expect((await request.get("/api/health")).ok()).toBe(true);
+  expect((await request.get("/api/missing")).status()).toBe(404);
+  expect(
+    (
+      await request.post("/api/tts", { data: { text: "Test", lang: "en-IN" } })
+    ).status(),
+  ).toBe(503);
+  expect(
+    (
+      await request.post("/api/stt", {
+        headers: {
+          "Sec-Fetch-Site": "cross-site",
+          "Content-Type": "audio/webm",
+        },
+        data: Buffer.alloc(256),
+      })
+    ).status(),
+  ).toBe(403);
+});
+
+test("a late spoken yes after leaving Speak cannot save the old draft", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    class DelayedRecognition {
+      onstart?: () => void;
+      start() {
+        (
+          window as unknown as { pendingRecognition: DelayedRecognition }
+        ).pendingRecognition = this;
+        this.onstart?.();
+      }
+      abort() {}
+      stop() {}
+    }
+    Object.defineProperty(window, "SpeechRecognition", {
+      value: DelayedRecognition,
+    });
+  });
+  await english(page);
+  await addWork(page);
+  await command(page, "Sharma ji 600 ka kaam kiya");
+  await page
+    .getByRole("button", { name: "Tap and speak", exact: true })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Allow", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Listening… tap to stop", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Ledger", exact: true }).click();
+  await page.evaluate(() => {
+    const recognition = (
+      window as unknown as {
+        pendingRecognition: {
+          onresult: (e: unknown) => void;
+          onend: () => void;
+        };
+      }
+    ).pendingRecognition;
+    recognition.onresult({ results: [[{ transcript: "yes" }]] });
+    recognition.onend();
+  });
+  await expect(page.locator(".balance-display")).toHaveText("₹550");
+});

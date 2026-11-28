@@ -2,229 +2,689 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { DraftView, Reply } from "../conversation/controller";
 import { summarize } from "../domain/ledger";
 import { formatINR } from "../domain/money";
+import { balanceText } from "../domain/statement";
+import { ui, workLabel } from "../i18n/ui";
 import { IndexedDbRepository } from "../storage/repository";
 import type { Tab } from "./App";
 import { PRACTICE, type Mode } from "./session";
 import type { Shared } from "./shared";
+import { microphoneLease } from "./voice";
+import { VoiceConsent } from "./VoiceConsent";
 
-interface Props extends Shared { mode: Mode; setMode: (m: Mode) => void; setTab: (t: Tab) => void; setStatementFor: (id?: string) => void; sarvam: boolean; setWorkerName: (n: string) => void }
-
+interface Props extends Shared {
+  mode: Mode;
+  setMode: (m: Mode) => void;
+  setTab: (t: Tab) => void;
+  setStatementFor: (id?: string) => void;
+  sarvam: boolean;
+  setWorkerName: (n: string) => void;
+}
+type CaptureStage = "idle" | "permission" | "listening" | "transcribing";
 export default function Speak(p: Props) {
-  const { session, lang, employers, txs, kit, metrics } = p;
+  const { session, lang, employers, txs, kit, metrics } = p,
+    t = ui(lang);
   const [heard, setHeard] = useState("");
   const [reply, setReply] = useState<Reply | null>(null);
-  const [listening, setListening] = useState(false);
+  const [stage, setStage] = useState<CaptureStage>("idle");
   const [speaking, setSpeaking] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState("");
   const [consent, setConsent] = useState(false);
-  const [showMetrics, setShowMetrics] = useState(false);
-  const speechToken = useRef(0);
-  const processing = useRef(false);
-  const token = useRef(0); // ignores stale async responses
-  const abort = useRef<AbortController | null>(null);
+  const [meterVisible, setMeterVisible] = useState(false);
+  const meterRef = useRef<HTMLDivElement>(null);
+  const speechToken = useRef(0),
+    token = useRef(0),
+    processing = useRef(false);
+  const capture = useRef<AbortController | null>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => () => {
-    token.current++;
+  function stopSpeech() {
     speechToken.current++;
-    abort.current?.abort();
-    kit.tts.forEach((tts) => tts.stop());
+    kit.playback.stop();
+    setSpeaking(false);
+  }
+  function cancelCapture() {
+    if (capture.current && !capture.current.signal.aborted)
+      metrics.outcome("capture_canceled");
+    capture.current?.abort();
+    capture.current = null;
+    setStage("idle");
+    setMeterVisible(false);
+    session.controller.endListening();
+  }
+  useEffect(() => {
+    setStage("idle");
+    setSpeaking(false);
+    setError("");
+    setConsent(false);
+    return () => {
+      token.current++;
+      speechToken.current++;
+      capture.current?.abort();
+      capture.current = null;
+      kit.playback.stop();
+      session.controller.endListening();
+    };
   }, [session, kit, lang]);
-  useEffect(() => { setListening(false); setSpeaking(false); }, [session, kit, lang]);
-
-  // Reset the displayed draft when switching notebooks.
-  useEffect(() => { setReply(null); setHeard(""); }, [session]);
+  useEffect(() => {
+    setReply(session.controller.reviewCurrent());
+    setHeard("");
+  }, [session, lang]);
+  useEffect(() => {
+    const pause = () => {
+      if (document.hidden) {
+        cancelCapture();
+        stopSpeech();
+      }
+    };
+    document.addEventListener("visibilitychange", pause);
+    return () => document.removeEventListener("visibilitychange", pause);
+  }, [session, kit]);
 
   const owed = useMemo(() => {
-    const per = employers.map((e) => summarize(txs, { employerId: e.id }));
-    const out = per.filter((s) => s.kind === "OUTSTANDING");
-    return { total: out.reduce((a, s) => a + s.balancePaise, 0), count: out.length };
+    const out = employers
+      .map((e) => summarize(txs, { employerId: e.id }))
+      .filter((s) => s.kind === "OUTSTANDING");
+    return {
+      total: out.reduce((a, s) => a + s.balancePaise, 0),
+      count: out.length,
+    };
   }, [employers, txs]);
-  const recent = useMemo(() => [...txs].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5), [txs]);
-  const nameOf = (id: string) => employers.find((e) => e.id === id)?.name ?? "?";
+  const recent = useMemo(
+    () =>
+      [...txs]
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, 5),
+    [txs],
+  );
+  const nameOf = (id: string) =>
+    employers.find((e) => e.id === id)?.name ?? "\u2014";
 
-  const stopSpeech = () => { speechToken.current++; kit.tts.forEach((t) => t.stop()); setSpeaking(false); };
-
-  async function speak(text: string) {
-    if (!text || !kit.tts.length) return;
+  async function speak(text: string, endedAt?: number) {
+    if (!text || document.hidden) return;
     const current = ++speechToken.current;
-    for (const tts of kit.tts) {
-      if (current !== speechToken.current) return;
-      try {
-        setSpeaking(true);
-        const t0 = performance.now();
-        await tts.speak(text, lang, () => metrics.record("ttsFirstAudio", performance.now() - t0));
-        if (current === speechToken.current) setSpeaking(false);
-        return;
-      } catch { /* try next provider */ }
+    const started = performance.now();
+    setSpeaking(true);
+    try {
+      const completed = await kit.playback.speak(text, lang, () => {
+        if (current !== speechToken.current) return;
+        metrics.record("ttsFirstAudio", performance.now() - started);
+        metrics.record("endToEnd", metrics.since("process"));
+        if (endedAt !== undefined)
+          metrics.record("speechEndToAudio", performance.now() - endedAt);
+      });
+      metrics.outcome(completed ? "playback_completed" : "playback_canceled");
+    } catch {
+      metrics.outcome("playback_failed");
+      if (current === speechToken.current) setError(t("Speech unavailable"));
+    } finally {
+      if (current === speechToken.current) setSpeaking(false);
     }
-    if (current === speechToken.current) setSpeaking(false);
   }
 
-  async function process(text: string) {
+  async function process(text: string, endedAt?: number) {
     if (processing.current) return;
     processing.current = true;
-    abort.current?.abort();
-    setListening(false);
+    setBusy(true);
+    cancelCapture();
     stopSpeech();
     const my = ++token.current;
+    if (!session.controller.hasDraft() && endedAt === undefined)
+      metrics.mark("task");
     try {
-      setHeard(text); setError("");
+      setHeard(text);
+      setError("");
       metrics.mark("process");
-      const t0 = performance.now();
-      const r = await session.controller.handle(text);
-      if (r.ignored || my !== token.current) return; // stale or concurrent
-      metrics.record("intent", performance.now() - t0);
-      setReply(r);
+      const start = performance.now();
+      const result = await session.controller.handle(text);
+      if (!result.ignored) metrics.record("intent", performance.now() - start);
+      // Refresh even if the screen/language changed after an authorized write.
       await p.refresh();
-      if (my !== token.current) return;
-      const navigate = r.navigate;
-      const sp = speak(r.say);
-      metrics.record("endToEnd", metrics.since("process"));
-      await sp;
-      if (my !== token.current) return;
-      if (navigate) { p.setStatementFor(navigate.employerId); p.setTab("statement"); } // spoken feedback is finished before any automatic mic reopening
-      if (r.saved || r.navigate || (r.balances && !r.expectsAnswer)) metrics.record("taskTime", metrics.since("task"));
+      if (result.ignored || my !== token.current) return;
+      setReply(result);
+      if (result.navigate) {
+        await speak(result.say, endedAt);
+        if (my === token.current) {
+          p.setStatementFor(result.navigate.employerId);
+          p.setTab("statement");
+        }
+      } else void speak(result.say, endedAt);
+      if (
+        result.saved ||
+        result.navigate ||
+        (result.balances && !result.expectsAnswer)
+      )
+        metrics.record("taskTime", metrics.since("task"));
+    } catch {
+      if (my === token.current) setError(t("Save error"));
     } finally {
       processing.current = false;
+      setBusy(false);
     }
   }
 
-  async function listen() {
+  async function listen(approved = false) {
     if (processing.current) return;
-    if (abort.current && !abort.current.signal.aborted) { kit.stt.forEach((s) => s.stop()); return; } // manual stop button
-    if (localStorage.getItem("sakshi.micConsent") !== (p.sarvam ? "cloud" : "browser")) { setConsent(true); return; }
-    stopSpeech(); // TTS must never feed the microphone
-    const request = new AbortController();
-    abort.current = request;
-    session.controller.beginListening();
-    setListening(true); setError("");
-    if (!session.controller.hasDraft()) metrics.mark("task");
-    let lastErr: unknown;
-    for (const stt of kit.stt) {
-      try {
-        const res = await stt.listen({ lang, keyterms: employers.flatMap((e) => [e.name, ...e.aliases]), mode: session.controller.hasDraft() ? "short" : "long", signal: request.signal });
-        if (request.signal.aborted) return;
-        abort.current = null;
-        setListening(false);
-        metrics.record("endpointDelay", res.endpointDelayMs); metrics.record("stt", res.sttMs);
-        if (res.text.trim()) await process(res.text.trim());
-        else session.controller.endListening();
-        return;
-      } catch (e) { if (request.signal.aborted) return; lastErr = e; }
+    if (capture.current) {
+      kit.stt.forEach((s) => s.stop());
+      return;
     }
-    abort.current = null;
-    setListening(false);
-    session.controller.endListening();
-    setError(kit.stt.length ? "Could not hear you. Please try again or type below." : "Microphone not available. Type below or use the practice examples.");
-    if (lastErr) console.warn(lastErr);
+    let permitted = approved;
+    try {
+      permitted ||=
+        localStorage.getItem("sakshi.micConsent") ===
+        (p.sarvam ? "cloud" : "browser");
+    } catch {
+      /* consent still works for this turn */
+    }
+    if (!permitted) {
+      setConsent(true);
+      return;
+    }
+    const request = microphoneLease.acquire();
+    if (!request) {
+      setError(t("Mic busy"));
+      return;
+    }
+    capture.current = request;
+    const generation = token.current,
+      mode = session.controller.listeningMode();
+    const owns = () =>
+      !request.signal.aborted &&
+      capture.current === request &&
+      generation === token.current;
+    stopSpeech();
+    session.controller.beginListening();
+    setError("");
+    setStage("permission");
+    setMeterVisible(false);
+    if (!session.controller.hasDraft()) metrics.mark("task");
+    let lastError: unknown;
+    try {
+      for (const provider of kit.stt) {
+        if (!owns()) return;
+        setStage("permission");
+        setMeterVisible(false);
+        try {
+          const result = await provider.listen({
+            lang,
+            keyterms: employers.flatMap((e) => [e.name, ...e.aliases]),
+            mode,
+            signal: request.signal,
+            onReady: () => {
+              if (owns()) setStage("listening");
+            },
+            onLevel: (rms) => {
+              if (owns()) {
+                setMeterVisible(true);
+                meterRef.current?.style.setProperty(
+                  "--voice-level",
+                  String(Math.min(1, rms * 12)),
+                );
+              }
+            },
+            onTranscribing: () => {
+              if (owns()) {
+                setStage("transcribing");
+                setMeterVisible(false);
+              }
+            },
+          });
+          if (!owns()) return;
+          capture.current = null;
+          microphoneLease.release(request);
+          setStage("idle");
+          setMeterVisible(false);
+          metrics.record("endpointDelay", result.endpointDelayMs);
+          metrics.record("stt", result.sttMs);
+          if (result.aborted) {
+            session.controller.endListening();
+            return;
+          }
+          if (result.text.trim()) {
+            metrics.outcome("capture_completed");
+            await process(result.text.trim(), result.speechEndedAt);
+          } else {
+            metrics.outcome("no_speech");
+            session.controller.endListening();
+            setError(t("No speech"));
+          }
+          return;
+        } catch (error) {
+          if (!owns()) return;
+          lastError = error;
+          if (
+            error instanceof Error &&
+            /NotAllowed|Permission|not-allowed|denied/i.test(
+              `${error.name} ${error.message}`,
+            )
+          )
+            break;
+        }
+      }
+      if (owns()) {
+        metrics.outcome("capture_failed");
+        session.controller.endListening();
+        setError(
+          t(
+            !kit.stt.length
+              ? "Mic unavailable"
+              : lastError instanceof Error &&
+                  /NotAllowed|Permission|not-allowed|denied/i.test(
+                    `${lastError.name} ${lastError.message}`,
+                  )
+                ? "Mic denied"
+                : "Mic error",
+          ),
+        );
+      }
+    } finally {
+      microphoneLease.release(request);
+      if (capture.current === request) {
+        capture.current = null;
+        setStage("idle");
+        setMeterVisible(false);
+      }
+    }
   }
 
   async function deleteAll() {
-    if (!window.confirm("Delete ALL records stored on this phone? This cannot be undone.")) return;
-    abort.current?.abort();
+    if (processing.current || !window.confirm(t("Delete confirm"))) return;
+    processing.current = true;
+    setBusy(true);
+    cancelCapture();
     stopSpeech();
-    await new IndexedDbRepository().clearAll();
-    session.controller.cancel();
-    localStorage.removeItem("sakshi.micConsent");
-    p.setWorkerName("");
-    setTyped("");
-    setHeard("");
-    setReply(null);
-    setListening(false);
-    await p.refresh();
+    token.current++;
+    try {
+      await new IndexedDbRepository().clearAll();
+      session.controller.cancel();
+      try {
+        localStorage.removeItem("sakshi.micConsent");
+      } catch {
+        /* optional preference */
+      }
+      p.setWorkerName("");
+      if (nameRef.current) nameRef.current.value = "";
+      setTyped("");
+      setHeard("");
+      setReply(null);
+      await p.refresh();
+    } catch {
+      setError(t("Delete error"));
+    } finally {
+      processing.current = false;
+      setBusy(false);
+    }
   }
 
   const d: DraftView | undefined = reply?.draft;
-  const labels = lang === "te-IN"
-    ? { owed: "మీకు రావాల్సిన జీతం", tap: "నొక్కి మాట్లాడండి", listening: "వింటోంది… ఆపడానికి నొక్కండి", speaking: "చెబుతోంది… ఆపడానికి నొక్కండి", hint: "శర్మ గారి ఇంట్లో 500 రూపాయల పని చేశాను", type: "ఇక్కడ టైప్ చేయండి…", send: "పంపండి", confirm: "సరిచూడండి", save: "అవును, సేవ్ చేయండి", cancel: "రద్దు", saved: "సేవ్ అయింది" }
-    : lang === "hi-IN"
-      ? { owed: "आपकी बाकी मज़दूरी", tap: "दबाकर बोलें", listening: "सुन रही हूँ… रोकने के लिए दबाएँ", speaking: "बोल रही हूँ… रोकने के लिए दबाएँ", hint: "शर्मा जी के घर 500 रुपये का काम किया", type: "यहाँ लिखें…", send: "भेजें", confirm: "पुष्टि करें", save: "हाँ, दर्ज करें", cancel: "रद्द करें", saved: "दर्ज हो गया" }
-      : { owed: "Your remaining wages", tap: "Tap and speak", listening: "Listening… tap to stop", speaking: "Speaking… tap to stop", hint: "I did ₹500 of work at Sharma's house", type: "Or type here…", send: "Send", confirm: "Please confirm", save: "Yes, save", cancel: "Cancel", saved: "Saved" };
-  const status = listening ? labels.listening : speaking ? labels.speaking : labels.tap;
+  const labels =
+    lang === "te-IN"
+      ? {
+          owed: "మీకు రావాల్సిన జీతం",
+          tap: "నొక్కి మాట్లాడండి",
+          listening: "వింటోంది… ఆపడానికి నొక్కండి",
+          speaking: "చెబుతోంది… ఆపడానికి నొక్కండి",
+          hint: "శర్మ గారి ఇంట్లో 500 రూపాయల పని చేశాను",
+          type: "ఇక్కడ టైప్ చేయండి…",
+          send: "పంపండి",
+          confirm: "సరిచూడండి",
+          save: "అవును, సేవ్ చేయండి",
+          cancel: "రద్దు",
+          saved: "సేవ్ అయింది",
+        }
+      : lang === "hi-IN"
+        ? {
+            owed: "आपकी बाकी मज़दूरी",
+            tap: "दबाकर बोलें",
+            listening: "सुन रही हूँ… रोकने के लिए दबाएँ",
+            speaking: "बोल रही हूँ… रोकने के लिए दबाएँ",
+            hint: "शर्मा जी के घर 500 रुपये का काम किया",
+            type: "यहाँ लिखें…",
+            send: "भेजें",
+            confirm: "पुष्टि करें",
+            save: "हाँ, दर्ज करें",
+            cancel: "रद्द करें",
+            saved: "दर्ज हो गया",
+          }
+        : {
+            owed: "Your remaining wages",
+            tap: "Tap and speak",
+            listening: "Listening… tap to stop",
+            speaking: "Speaking… tap to stop",
+            hint: "I did ₹500 of work at Sharma's house",
+            type: "Or type here…",
+            send: "Send",
+            confirm: "Please confirm",
+            save: "Yes, save",
+            cancel: "Cancel",
+            saved: "Saved",
+          };
 
+  const status =
+    stage === "permission"
+      ? t("Permission waiting")
+      : stage === "transcribing"
+        ? t("Waiting")
+        : stage === "listening"
+          ? labels.listening
+          : speaking
+            ? labels.speaking
+            : busy
+              ? t("Waiting")
+              : labels.tap;
+  const captureActive = stage !== "idle";
+  const inputDisabled = busy || stage === "transcribing";
   return (
-    <section className="pt-4">
-      <p className="text-center text-sm text-ink/70">{labels.owed}</p>
-      <p className="text-center text-6xl font-bold tracking-tight text-ink">{formatINR(owed.total)}</p>
-      <p className="mb-5 text-center text-sm text-ink/70">Across {owed.count} employer{owed.count === 1 ? "" : "s"}</p>
-
-      <div className="flex flex-col items-center">
-        <button aria-label={status} onClick={() => (speaking ? stopSpeech() : void listen())}
-          className={`flex h-32 w-32 items-center justify-center rounded-full bg-green-700 text-5xl text-white active:scale-95 ${listening ? "pulse-ring" : ""}`}>
-          {speaking ? "■" : "🎙"}
-        </button>
-        <p className="mt-3 text-lg font-semibold">{status}</p>
-        <p className="text-sm text-ink/60">“{labels.hint}”</p>
+    <section className="speak-screen pt-4">
+      <div className="wage-summary">
+        <p className="text-center text-sm text-ink/80">{labels.owed}</p>
+        <p className="balance-display text-center">{formatINR(owed.total)}</p>
+        <p className="mb-5 text-center text-sm text-ink/80">
+          {t("Employer count")}: {owed.count}
+        </p>
       </div>
-
-      {error && <p role="alert" className="mt-3 rounded-lg bg-amber-700/10 p-3 text-amber-700">{error}</p>}
-      {heard && <p className="mt-4 text-sm text-ink/60">Heard: <span className="text-ink">“{heard}”</span></p>}
-
+      <div className="voice-stage flex flex-col items-center">
+        <button
+          disabled={busy && !speaking}
+          aria-label={status}
+          aria-pressed={captureActive || speaking}
+          onClick={() =>
+            stage === "transcribing" || stage === "permission"
+              ? cancelCapture()
+              : speaking
+                ? stopSpeech()
+                : void listen()
+          }
+          className={`voice-button flex h-32 w-32 items-center justify-center rounded-full bg-green-700 text-white ${stage === "listening" ? "pulse-ring" : ""}`}
+        >
+          {speaking || stage === "transcribing" || stage === "permission" ? (
+            <span aria-hidden="true" className="text-4xl">
+              &#9632;
+            </span>
+          ) : (
+            <svg
+              aria-hidden="true"
+              width="44"
+              height="44"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+            >
+              <rect x="9" y="2" width="6" height="12" rx="3" />
+              <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
+            </svg>
+          )}
+        </button>
+        <div
+          ref={meterRef}
+          hidden={!meterVisible}
+          className="voice-meter"
+          aria-hidden="true"
+        >
+          {[0.45, 0.8, 1, 0.8, 0.45].map((scale, i) => (
+            <span
+              key={i}
+              style={{
+                transform: `scaleY(calc(.2 + var(--voice-level, 0) * ${scale}))`,
+              }}
+            />
+          ))}
+        </div>
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-4 text-lg font-semibold"
+        >
+          {status}
+        </p>
+        {captureActive ? (
+          <button className="text-sm underline" onClick={cancelCapture}>
+            {t("Cancel")}
+          </button>
+        ) : (
+          <p className="mt-2 text-sm text-ink/80">
+            &ldquo;{labels.hint}&rdquo;
+          </p>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="error-note mt-4">
+          {error}
+        </p>
+      )}
+      {heard && (
+        <p className="mt-4 break-words text-sm text-ink/80">
+          {t("Heard")}: <span className="text-ink">&ldquo;{heard}&rdquo;</span>
+        </p>
+      )}
       {d && (
-        <div className="mt-3 rounded-xl border-2 border-green-700 bg-white p-4" aria-live="polite">
-          <p className="text-sm font-semibold text-green-700">{reply?.phase === "CONFIRMING" ? labels.confirm : "Draft"}</p>
-          <p className="text-xl font-bold">{d.employerName ?? "Employer?"}</p>
-          {d.earnedPaise !== undefined && <p>Earned: <b>{formatINR(d.earnedPaise)}</b> {d.work ?? ""}</p>}
-          {d.paidPaise !== undefined && <p>Received: <b>{formatINR(d.paidPaise)}</b></p>}
-          <p>{d.deltaPaise >= 0 ? "Pending change" : "Advance"}: <b>{formatINR(Math.abs(d.deltaPaise))}</b> · {d.date}</p>
-          <div className="mt-3 grid grid-cols-2 gap-3">
-            {reply?.phase === "CONFIRMING" && <button onClick={() => void process("yes")} className="rounded-lg bg-green-700 font-bold text-white">{labels.save}</button>}
-            <button onClick={() => void process("cancel")} className="rounded-lg border-2 border-ink/30 font-semibold">{labels.cancel}</button>
+        <div className="review-card mt-4 rounded-2xl border-2 border-green-700 bg-white p-4">
+          <p className="text-sm font-semibold text-green-700">
+            {t("Not saved")}
+          </p>
+          <h2 className="text-xl font-bold">
+            {d.employerName ?? t("Employer")}
+          </h2>
+          {d.earnedPaise !== undefined && (
+            <p>
+              {t("Earned")}: <b>{formatINR(d.earnedPaise)}</b>{" "}
+              {d.work ? workLabel(lang, d.work) : ""}
+            </p>
+          )}
+          {d.paidPaise !== undefined && (
+            <p>
+              {t("Received")}: <b>{formatINR(d.paidPaise)}</b>
+            </p>
+          )}
+          <p>
+            {t(d.deltaPaise >= 0 ? "Pending change" : "Advance")}:{" "}
+            <b>{formatINR(Math.abs(d.deltaPaise))}</b>
+          </p>
+          <p>
+            {t("Date")}: {d.date}
+          </p>
+          <p className="mt-2 text-sm text-ink/80">{t("Change hint")}</p>
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            {reply?.phase === "CONFIRMING" && (
+              <button
+                disabled={inputDisabled}
+                onClick={() => void process("yes")}
+                className="primary-button"
+              >
+                {labels.save}
+              </button>
+            )}
+            <button
+              disabled={busy}
+              onClick={() => void process("cancel")}
+              className="secondary-button"
+            >
+              {labels.cancel}
+            </button>
           </div>
         </div>
       )}
-      {reply && <p className="mt-3 text-lg" aria-live="polite">{reply.say}</p>}
-      {reply?.saved && !reply.alreadySaved && <p className="mt-2 rounded-lg bg-green-100 p-3 font-semibold text-green-800">✓ {labels.saved}</p>}
-      {reply?.balances && <ul className="mt-2 text-sm">{reply.balances.map((b) => <li key={b.employerId}>{b.name}: {b.kind === "ADVANCE" ? `Advance ${formatINR(-b.balancePaise)}` : b.kind === "SETTLED" ? "Settled" : `${formatINR(b.balancePaise)} pending`}</li>)}</ul>}
-
-      <form className="mt-5 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) { void process(typed.trim()); setTyped(""); } }}>
-        <input value={typed} onChange={(e) => setTyped(e.target.value)} aria-label={labels.type} placeholder={labels.type} className="min-h-[56px] flex-1 rounded-lg border border-ink/30 bg-white px-3 text-base" />
-        <button className="rounded-lg bg-green-700 px-4 font-semibold text-white">{labels.send}</button>
+      {reply && (
+        <p className="mt-4 text-lg" role="status">
+          {reply.say}
+        </p>
+      )}
+      {reply?.saved && !reply.alreadySaved && (
+        <p className="mt-3 rounded-xl bg-green-100 p-3 font-semibold text-green-800">
+          &#10003; {labels.saved}
+        </p>
+      )}
+      {reply?.balances && (
+        <ul className="mt-3 space-y-2">
+          {reply.balances.map((b) => (
+            <li key={b.employerId}>
+              {b.name}: {balanceText(b.balancePaise, lang)}
+            </li>
+          ))}
+        </ul>
+      )}
+      <label
+        htmlFor="typed-command"
+        className="mt-5 block text-sm font-semibold"
+      >
+        {t("Type command")}
+      </label>
+      <form
+        className="command-form mt-2 flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (typed.trim() && !inputDisabled) {
+            void process(typed.trim());
+            setTyped("");
+          }
+        }}
+      >
+        <input
+          id="typed-command"
+          disabled={inputDisabled}
+          value={typed}
+          maxLength={1000}
+          onChange={(e) => setTyped(e.target.value)}
+          placeholder={labels.type}
+          className="min-w-0 flex-1 px-3"
+        />
+        <button
+          disabled={inputDisabled || !typed.trim()}
+          className="primary-button px-4"
+        >
+          {labels.send}
+        </button>
       </form>
-
-      <div className="mt-5">
-        <div className="flex items-center justify-between">
-          <h2 className="font-semibold">{p.mode === "practice" ? "Practice examples" : "Recent activity"}</h2>
-          <button className="text-sm font-semibold text-green-700 underline" onClick={() => { p.setMode(p.mode === "real" ? "practice" : "real"); }}>
-            {p.mode === "real" ? "Try practice mode" : "Exit practice"}
+      <div className="mt-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-semibold">
+            {t(p.mode === "practice" ? "Practice examples" : "Recent activity")}
+          </h2>
+          <button
+            disabled={busy}
+            className="text-sm font-semibold text-green-700 underline"
+            onClick={() => p.setMode(p.mode === "real" ? "practice" : "real")}
+          >
+            {t(p.mode === "real" ? "Try practice" : "Exit practice")}
           </button>
         </div>
         {p.mode === "practice" ? (
-          <div className="mt-2 grid grid-cols-2 gap-2">
-            {PRACTICE.map((x) => <button key={x.id} className="rounded-lg border border-green-700/40 bg-white px-2 text-sm" onClick={() => void process(x.text)}>{x.label}</button>)}
-            <p className="col-span-2 text-xs text-ink/60">Run in order: work → payment → balance → statement. Then say “yes” to confirm each.</p>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            {PRACTICE.map((x, i) => (
+              <button
+                disabled={inputDisabled}
+                key={x.id}
+                className="secondary-button px-2 text-sm"
+                onClick={() => void process(x.text)}
+              >
+                {t(
+                  (
+                    [
+                      "Practice work",
+                      "Practice payment",
+                      "Practice balance",
+                      "Practice statement",
+                    ] as const
+                  )[i],
+                )}
+              </button>
+            ))}
+            <p className="col-span-2 text-sm text-ink/80">
+              {t("Practice help")}
+            </p>
           </div>
         ) : (
-          <ul className="mt-2 space-y-1 text-sm">
-            {recent.length === 0 && <li className="text-ink/60">No entries yet.</li>}
-            {recent.map((t) => <li key={t.id}>{t.effectiveDate} · {nameOf(t.employerId)} · {t.type === "PAYMENT_RECEIVED" ? "Received" : t.type === "WORK_LOGGED" ? "Work" : t.type === "REVERSAL" ? "Reversed" : "Correction"} {formatINR(t.amountPaise)}</li>)}
+          <ul className="mt-3 space-y-3">
+            {!recent.length && (
+              <li className="empty-state">{t("No entries")}</li>
+            )}
+            {recent.map((row) => (
+              <li className="activity-row" key={row.id}>
+                <span>
+                  {nameOf(row.employerId)}
+                  <small>
+                    {row.effectiveDate} &middot;{" "}
+                    {t(
+                      row.type === "PAYMENT_RECEIVED"
+                        ? "Received"
+                        : row.type === "WORK_LOGGED"
+                          ? "Work"
+                          : row.type === "REVERSAL"
+                            ? "Reversal"
+                            : "Correction",
+                    )}
+                  </small>
+                </span>
+                <b>{formatINR(row.amountPaise)}</b>
+              </li>
+            ))}
           </ul>
         )}
       </div>
-
-      <div className="mt-6 space-y-2 border-t border-ink/10 pt-3 text-sm text-ink/70">
-        <p>Voice: {p.sarvam ? "Sarvam cloud voice (audio is sent to the server to be understood, never stored)." : "Browser voice / typing (zero-key mode). Browser speech recognition may use the browser vendor’s cloud."}</p>
-        <label className="flex items-center gap-2">Your name on statements
-          <input defaultValue={p.workerName} onBlur={(e) => p.setWorkerName(e.target.value)} className="min-h-[56px] flex-1 rounded border border-ink/30 bg-white px-2" /></label>
-        <div className="flex gap-4">
-          <button className="underline" onClick={() => setShowMetrics(!showMetrics)}>Voice timings</button>
-          <button className="text-red-700 underline" onClick={() => void deleteAll()}>Delete all my data</button>
-        </div>
-        {showMetrics && <pre className="overflow-x-auto rounded bg-white p-2 text-xs">{JSON.stringify(metrics.summary(), null, 1) || "{}"}{"\n(ms, measured on this device)"}</pre>}
-      </div>
-
-      {consent && (
-        <div role="dialog" aria-modal className="fixed inset-0 z-10 flex items-end bg-black/40">
-          <div className="mx-auto w-full max-w-md rounded-t-2xl bg-paper p-5">
-            <h2 className="text-lg font-bold">Use your microphone?</h2>
-            <p className="mt-2">Sakshi listens only while you tap the button. {p.sarvam ? "Your voice is sent to a cloud service to be understood, and is not stored." : "Your phone’s speech service may process your voice in the cloud."} Money calculations happen on your phone.</p>
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <button className="rounded-lg border-2 border-ink/30" onClick={() => setConsent(false)}>Not now</button>
-              <button className="rounded-lg bg-green-700 font-bold text-white" onClick={() => { localStorage.setItem("sakshi.micConsent", p.sarvam ? "cloud" : "browser"); setConsent(false); void listen(); }}>Allow</button>
+      <details className="settings-panel mt-6">
+        <summary>{t("Settings")}</summary>
+        <div className="grid gap-4 py-3">
+          <label className="field-label">
+            {t("Your name")}
+            <input
+              ref={nameRef}
+              defaultValue={p.workerName}
+              maxLength={100}
+              onBlur={(e) => p.setWorkerName(e.target.value.trim())}
+            />
+          </label>
+          <p className="text-sm">
+            {t(p.sarvam ? "Cloud privacy" : "Browser privacy")}
+          </p>
+          <p className="text-sm">{t("Local records")}</p>
+          <details>
+            <summary>{t("Voice timings")}</summary>
+            <p className="text-sm">{t("Timing help")}</p>
+            <pre className="overflow-x-auto rounded bg-white p-2 text-xs">
+              {JSON.stringify(
+                {
+                  timings: metrics.summary(),
+                  outcomes: metrics.outcomeSummary(),
+                },
+                null,
+                1,
+              )}
+            </pre>
+          </details>
+          {p.mode === "real" && (
+            <div className="border-t border-red-700/20 pt-4">
+              <button
+                disabled={busy}
+                className="danger-button w-full"
+                onClick={() => void deleteAll()}
+              >
+                {t("Delete all")}
+              </button>
             </div>
-          </div>
+          )}
         </div>
+      </details>
+      {consent && (
+        <VoiceConsent
+          lang={lang}
+          cloud={p.sarvam}
+          close={() => setConsent(false)}
+          allow={() => {
+            try {
+              localStorage.setItem(
+                "sakshi.micConsent",
+                p.sarvam ? "cloud" : "browser",
+              );
+            } catch {
+              /* consent applies to this turn */
+            }
+            setConsent(false);
+            void listen(true);
+          }}
+        />
       )}
     </section>
   );

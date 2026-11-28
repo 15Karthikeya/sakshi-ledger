@@ -1,19 +1,39 @@
 import type { LedgerRepository } from "../domain/ledger";
 import type { Employer, Transaction } from "../domain/types";
 
+export function recordsChanged() {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event("sakshi:records"));
+  try {
+    localStorage.setItem("sakshi.revision", crypto.randomUUID());
+  } catch {
+    /* IndexedDB may work even when localStorage is restricted. */
+  }
+}
+
 /** In-memory repo: used by tests and isolated Practice mode. */
 export class MemoryRepository implements LedgerRepository {
   private txs: Transaction[] = [];
   private emps: Employer[] = [];
-  async listTransactions() { return [...this.txs]; }
+  async listTransactions() {
+    return [...this.txs];
+  }
   async addTransactions(txs: Transaction[]) {
-    if (txs.some((t) => this.txs.some((x) => x.id === t.id))) return "DUPLICATE" as const;
+    if (txs.some((t) => this.txs.some((x) => x.id === t.id)))
+      return "DUPLICATE" as const;
     this.txs.push(...txs);
     return "ADDED" as const;
   }
-  async listEmployers() { return [...this.emps]; }
-  async saveEmployer(e: Employer) { this.emps = [...this.emps.filter((x) => x.id !== e.id), e]; }
-  async clearAll() { this.txs = []; this.emps = []; }
+  async listEmployers() {
+    return [...this.emps];
+  }
+  async saveEmployer(e: Employer) {
+    this.emps = [...this.emps.filter((x) => x.id !== e.id), e];
+  }
+  async clearAll() {
+    this.txs = [];
+    this.emps = [];
+  }
 }
 
 /** IndexedDB repo: persists across reloads and works offline. Atomic add via a single readwrite transaction. */
@@ -21,17 +41,37 @@ export class IndexedDbRepository implements LedgerRepository {
   private dbp?: Promise<IDBDatabase>;
 
   async withExclusiveWrite<T>(write: () => Promise<T>): Promise<T> {
-    return navigator.locks ? await navigator.locks.request("sakshi-ledger-write", write) : write();
+    return navigator.locks
+      ? await navigator.locks.request("sakshi-ledger-write", write)
+      : write();
   }
   private db() {
     return (this.dbp ??= new Promise<IDBDatabase>((res, rej) => {
       const r = indexedDB.open("sakshi", 1);
+      let failed = false;
+      const fail = (error: unknown) => {
+        failed = true;
+        this.dbp = undefined;
+        rej(error);
+      };
+      r.onblocked = () =>
+        fail(new Error("Close other Sakshi tabs and retry storage."));
       r.onupgradeneeded = () => {
         r.result.createObjectStore("transactions", { keyPath: "id" });
         r.result.createObjectStore("employers", { keyPath: "id" });
       };
-      r.onsuccess = () => res(r.result);
-      r.onerror = () => rej(r.error);
+      r.onsuccess = () => {
+        if (failed) {
+          r.result.close();
+          return;
+        }
+        r.result.onversionchange = () => {
+          r.result.close();
+          this.dbp = undefined;
+        };
+        res(r.result);
+      };
+      r.onerror = () => fail(r.error);
     }));
   }
   private async all<T>(store: string): Promise<T[]> {
@@ -42,8 +82,12 @@ export class IndexedDbRepository implements LedgerRepository {
       q.onerror = () => rej(q.error);
     });
   }
-  listTransactions() { return this.all<Transaction>("transactions"); }
-  listEmployers() { return this.all<Employer>("employers"); }
+  listTransactions() {
+    return this.all<Transaction>("transactions");
+  }
+  listEmployers() {
+    return this.all<Employer>("employers");
+  }
   async addTransactions(txs: Transaction[]) {
     const d = await this.db();
     return new Promise<"ADDED" | "DUPLICATE">((res, rej) => {
@@ -53,10 +97,17 @@ export class IndexedDbRepository implements LedgerRepository {
       for (const x of txs) {
         const rq = s.add(x);
         rq.onerror = (e) => {
-          if (rq.error?.name === "ConstraintError") { dup = true; e.preventDefault(); t.abort(); }
+          if (rq.error?.name === "ConstraintError") {
+            dup = true;
+            e.preventDefault();
+            t.abort();
+          }
         };
       }
-      t.oncomplete = () => res("ADDED");
+      t.oncomplete = () => {
+        recordsChanged();
+        res("ADDED");
+      };
       t.onabort = () => (dup ? res("DUPLICATE") : rej(t.error));
     });
   }
@@ -65,18 +116,29 @@ export class IndexedDbRepository implements LedgerRepository {
     return new Promise<void>((res, rej) => {
       const t = d.transaction("employers", "readwrite");
       t.objectStore("employers").put(e);
-      t.oncomplete = () => res();
+      t.oncomplete = () => {
+        recordsChanged();
+        res();
+      };
       t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error);
     });
   }
   async clearAll() {
+    return this.withExclusiveWrite(() => this.clearUnderLock());
+  }
+  private async clearUnderLock() {
     const d = await this.db();
     return new Promise<void>((res, rej) => {
       const t = d.transaction(["transactions", "employers"], "readwrite");
       t.objectStore("transactions").clear();
       t.objectStore("employers").clear();
-      t.oncomplete = () => res();
+      t.oncomplete = () => {
+        recordsChanged();
+        res();
+      };
       t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error);
     });
   }
 }
