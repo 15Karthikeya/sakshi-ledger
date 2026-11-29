@@ -7,7 +7,6 @@ import {
   statementToText,
 } from "../src/domain/statement";
 import { setup } from "./helpers";
-import { SpeechEndpoint } from "../src/voice/endpoint";
 import { VoiceGuard } from "../server/voiceGuard";
 
 const context = {
@@ -236,27 +235,6 @@ describe("domain write boundaries", () => {
       }),
     ).rejects.toThrow("safe money");
     expect(await s.ledger.transactions()).toHaveLength(1);
-  });
-});
-
-describe("conservative endpointing", () => {
-  it("does not add disconnected noise bursts into a speech segment", () => {
-    const endpoint = new SpeechEndpoint(0, 650);
-    for (let t = 50; t < 7000; t += 50)
-      endpoint.update(t % 200 === 0 ? 0.03 : 0, t);
-    expect(endpoint.speaking).toBe(false);
-    expect(endpoint.update(0, 7000)).toBe(true);
-  });
-  it("allows a recall pause on amount answers and ends a short answer faster", () => {
-    const short = new SpeechEndpoint(0, 650),
-      long = new SpeechEndpoint(0, 1600);
-    for (let t = 50; t <= 500; t += 50) {
-      short.update(0.04, t);
-      long.update(0.04, t);
-    }
-    expect(short.update(0, 1200)).toBe(true);
-    expect(long.update(0, 1200)).toBe(false);
-    expect(long.update(0, 2100)).toBe(true);
   });
 });
 

@@ -1,0 +1,206 @@
+﻿import { afterEach, describe, expect, it, vi } from "vitest";
+const fake = vi.hoisted(() => ({
+  rooms: [] as any[],
+  mic: vi.fn(async (_v: boolean) => {}),
+  ready: true,
+}));
+vi.mock("livekit-client", () => ({
+  ParticipantKind: { AGENT: 4 },
+  Track: { Kind: { Audio: "audio" } },
+  RoomEvent: {
+    TrackSubscribed: "track",
+    TrackUnsubscribed: "untrack",
+    Disconnected: "end",
+    ParticipantConnected: "participant",
+    ParticipantDisconnected: "left",
+    ParticipantAttributesChanged: "attributes",
+    ConnectionStateChanged: "connection",
+    DataReceived: "data",
+  },
+  RpcError: class extends Error {},
+  Room: class {
+    state = "connected";
+    methods = new Map();
+    events = new Map();
+    remoteParticipants = new Map([
+      [
+        "agent",
+        {
+          identity: "agent",
+          kind: 4,
+          attributes: { "sakshi.ready": "true", "lk.agent.state": "listening" },
+        },
+      ],
+      ["other", { identity: "other", kind: 0, attributes: {} }],
+    ]);
+    localParticipant = {
+      setMicrophoneEnabled: fake.mic,
+      performRpc: vi.fn(async ({ method }: any) =>
+        JSON.stringify(
+          method === "voice.interrupt"
+            ? { interrupted: true }
+            : { accepted: true },
+        ),
+      ),
+    };
+    constructor() {
+      fake.rooms.push(this);
+      if (!fake.ready)
+        this.remoteParticipants.get("agent")!.attributes["sakshi.ready"] =
+          "false";
+    }
+    registerRpcMethod(name: string, handler: any) {
+      this.methods.set(name, handler);
+    }
+    registerTextStreamHandler(_topic: string, handler: any) {
+      this.events.set("transcript", handler);
+    }
+    on(name: string, handler: any) {
+      this.events.set(name, handler);
+      return this;
+    }
+    async connect() {}
+    async startAudio() {}
+    async disconnect() {}
+  },
+}));
+import { VoiceSession } from "../src/voice/session";
+import { microphoneLease } from "../src/ui/voice";
+const callbacks = () => ({
+  notebook: vi.fn(async () => ({ reply: { say: "Confirm" } })),
+  message: vi.fn(),
+  state: vi.fn(),
+  ended: vi.fn(),
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  fake.rooms = [];
+  fake.mic.mockReset();
+  fake.mic.mockResolvedValue(undefined);
+  fake.ready = true;
+});
+const credentials = () =>
+  vi.stubGlobal(
+    "fetch",
+    async () =>
+      new Response(JSON.stringify({ url: "ws://localhost", token: "test" })),
+  );
+describe("Voice-Starter lifecycle adapted for Sakshi", () => {
+  it("binds one agent and rejects other participants from notebook RPC", async () => {
+    credentials();
+    const c = callbacks(),
+      voice = new VoiceSession(c);
+    await voice.start("en-IN");
+    const rpc = fake.rooms[0].methods.get("sakshi.notebook");
+    await expect(
+      rpc({ callerIdentity: "other", payload: '{"action":"context"}' }),
+    ).rejects.toThrow();
+    await rpc({ callerIdentity: "agent", payload: '{"action":"context"}' });
+    expect(c.notebook).toHaveBeenCalledOnce();
+    voice.close();
+  });
+  it("keeps microphone ownership until an outstanding permission request settles", async () => {
+    credentials();
+    let resume!: () => void;
+    fake.mic.mockImplementationOnce(
+      () => new Promise<void>((r) => (resume = r)),
+    );
+    const voice = new VoiceSession(callbacks());
+    const start = voice.start("en-IN");
+    await vi.waitFor(() => expect(fake.mic).toHaveBeenCalledWith(true));
+    voice.close();
+    expect(microphoneLease.acquire()).toBeNull();
+    resume();
+    await start;
+    expect(fake.mic).toHaveBeenCalledWith(false);
+    const lease = microphoneLease.acquire();
+    expect(lease).not.toBeNull();
+    if (lease) microphoneLease.release(lease);
+  });
+  it("connects text-only without microphone and uses native text/interrupt RPC", async () => {
+    credentials();
+    const voice = new VoiceSession(callbacks());
+    await voice.start("hi-IN", true);
+    expect(fake.mic).not.toHaveBeenCalled();
+    await voice.sendText("last five days");
+    await voice.interrupt();
+    expect(fake.rooms[0].localParticipant.performRpc).toHaveBeenCalledWith(
+      expect.objectContaining({ method: "voice.text" }),
+    );
+    voice.close();
+    await expect(voice.sendText("yes")).rejects.toThrow();
+  });
+  it("rejects late notebook callbacks after close", async () => {
+    credentials();
+    const c = callbacks(),
+      voice = new VoiceSession(c);
+    await voice.start("te-IN", true);
+    voice.close();
+    await expect(
+      fake.rooms[0].methods.get("sakshi.notebook")({
+        callerIdentity: "agent",
+        payload: '{"action":"turn","text":"yes"}',
+      }),
+    ).rejects.toThrow();
+    expect(c.notebook).not.toHaveBeenCalled();
+  });
+  it("authenticates transcripts and never displays text from another participant", async () => {
+    credentials();
+    const c = callbacks(),
+      voice = new VoiceSession(c);
+    await voice.start("en-IN", true);
+    const reader = {
+      info: { id: "message" },
+      async *[Symbol.asyncIterator]() {
+        yield "Hello";
+      },
+    };
+    await fake.rooms[0].events.get("transcript")(reader, { identity: "other" });
+    expect(c.message).not.toHaveBeenCalled();
+    await fake.rooms[0].events.get("transcript")(reader, { identity: "agent" });
+    expect(c.message).toHaveBeenCalledWith("message", "assistant", "Hello");
+    voice.close();
+  });
+});
+
+describe("native readback lifecycle", () => {
+  it("waits for actual speaking/idle transitions and reports first playback once", async () => {
+    credentials();
+    const voice = new VoiceSession(callbacks());
+    await voice.start("en-IN", true);
+    const room = fake.rooms[0];
+    const first = vi.fn();
+    const audio = {
+      hidden: false,
+      onplaying: undefined as undefined | (() => void),
+      pause: vi.fn(),
+      remove: vi.fn(),
+    };
+    vi.stubGlobal("document", { body: { append: vi.fn() } });
+    room.events.get("track")(
+      { kind: "audio", attach: () => audio },
+      null,
+      room.remoteParticipants.get("agent"),
+    );
+    const result = voice.readback("Exact saved notebook answer", first);
+    const agent = room.remoteParticipants.get("agent");
+    agent.attributes["lk.agent.state"] = "speaking";
+    room.events.get("attributes")();
+    audio.onplaying?.();
+    audio.onplaying?.();
+    expect(first).toHaveBeenCalledOnce();
+    agent.attributes["lk.agent.state"] = "listening";
+    room.events.get("attributes")();
+    await result;
+    voice.close();
+    expect(audio.pause).toHaveBeenCalled();
+  });
+  it("settles a pending readback when the session is closed", async () => {
+    credentials();
+    const voice = new VoiceSession(callbacks());
+    await voice.start("en-IN", true);
+    const result = voice.readback("Read statement");
+    voice.close();
+    await expect(result).rejects.toThrow();
+  });
+});

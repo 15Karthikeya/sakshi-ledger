@@ -7,11 +7,13 @@ export function VoiceConsent({
   cloud,
   close,
   allow,
+  help,
 }: {
   lang: Lang;
   cloud: boolean;
   close: () => void;
   allow: () => void;
+  help?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
     t = ui(lang);
@@ -56,8 +58,14 @@ export function VoiceConsent({
         {t("Microphone consent")}
       </h2>
       <div id="mic-consent-help" className="my-4 space-y-3">
-        <p>{t("Consent help")}</p>
-        <p>{t(cloud ? "Cloud privacy" : "Browser privacy")}</p>
+        {help ? (
+          <p>{help}</p>
+        ) : (
+          <>
+            <p>{t("Consent help")}</p>
+            <p>{t(cloud ? "Cloud privacy" : "Browser privacy")}</p>
+          </>
+        )}
       </div>
       <div className="grid grid-cols-2 gap-3">
         <button autoFocus className="secondary-button" onClick={close}>

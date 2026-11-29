@@ -1,5 +1,5 @@
 import { BrowserSTT, BrowserTTS } from "../voice/browserProviders";
-import { SarvamRecorderSTT, SarvamTTS } from "../voice/sarvamProviders";
+import { RuntimeReadback } from "../voice/readback";
 import type {
   SpeechRecognitionProvider,
   SpeechSynthesisProvider,
@@ -33,15 +33,11 @@ export function cloudReadbackAllowed(): boolean {
   }
 }
 
-/** Adapter selection: Sarvam first when the server has a key, browser speech as fallback, typed input always works. */
-export function createVoiceKit(sarvam: boolean): VoiceKit {
+/** No-key speech compatibility and readback through the unified native runtime. */
+export function createVoiceKit(runtimeAvailable: boolean): VoiceKit {
   const stt: SpeechRecognitionProvider[] = [];
   const tts: SpeechSynthesisProvider[] = [];
-  if (sarvam) {
-    const s = new SarvamRecorderSTT();
-    if (s.isAvailable()) stt.push(s);
-    tts.push(new SarvamTTS());
-  }
+  if (runtimeAvailable) tts.push(new RuntimeReadback());
   const b = new BrowserSTT();
   if (b.isAvailable()) stt.push(b);
   const bt = new BrowserTTS();
@@ -51,4 +47,13 @@ export function createVoiceKit(sarvam: boolean): VoiceKit {
     tts,
     playback: new SpeechPlayback(tts, () => cloudReadbackAllowed()),
   };
+}
+
+/** Local mode has no model request; a cloud text conversation uses the voice runtime. */
+export function cloudUnderstandingAllowed() {
+  try {
+    return localStorage.getItem("sakshi.cloudUnderstanding") === "on";
+  } catch {
+    return false;
+  }
 }

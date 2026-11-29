@@ -1,115 +1,121 @@
-# Sakshi
+# Sakshi Ledger
 
-Sakshi is a voice-first wage diary for workers who want to track what each employer owes them. The three screens are **Speak**, **Ledger**, and **Statement**. Wage records are stored in the browser's IndexedDB.
+Sakshi is a wage notebook with **Speak**, **Ledger**, **Statement** and simple settings.
+Its existing device IndexedDB, exact-paise accounting, partial payments, append-only
+corrections, employer history, PDFs, practice notebook and offline shell remain in place.
 
-## Run with Docker Compose
+## Start the local application
 
-Run this from the repository root with Docker Engine and Compose v2 installed.
-
-```sh
-docker compose up --build
-```
-
-Open [Sakshi on port 3000](http://localhost:3000). The Speak screen, typed commands, practice mode, ledger and statements work without `.env` or API keys. The image builds the frontend and Express server from source using the npm lockfile. Express serves both the app and the API on port 3000.
-
-For optional Sarvam voice, copy `.env.example` to `.env`, set `SARVAM_API_KEY` and run `docker compose up -d` to pick up the change. Compose passes the key to the server at runtime. Stop the stack with `docker compose down`. Wage records stay in the browser's IndexedDB at that origin.
-
-## Run locally
-
-Use Node.js 20.19+ within the 20.x line, or Node.js 22.12 or later.
-
-```sh
+```powershell
 npm ci
 npm run dev
 ```
 
-Open http://localhost:5173. With no API key, type commands, try the isolated practice notebook, or use browser speech if your device provides it. The development API runs on port 8787.
+Open http://localhost:5173. No keys are required for typed commands and the local
+parser. Supported browser speech remains available with separate consent; browser
+speech may use the browser vendor's servers and is not guaranteed offline.
+For a zero-key production build: `npm run build`, then `npm start` (port 8787).
+`docker compose up --build` starts the web app on port 3000. Install Docker Engine
+and Compose first. Saved wage records remain at the browser origin where entered.
 
-For Sarvam voice, copy `.env.example` to `.env`, set `SARVAM_API_KEY`, and restart. The server loads `.env` at startup. The key stays on the server. Follow the microphone prompt and use the voice button to begin each turn.
+## One cloud voice architecture
 
-## Build and serve
+Sakshi's voice flow is powered by code copied from **Voice-Starter main**:
 
-```sh
+1. The browser joins a short-lived, server-dispatched LiveKit room.
+2. One native `AgentSession` owns configurable STT, LLM, TTS, turns, context and interruptions.
+3. Voice-Starter's provider catalogs/factories and typed tool executor select and run the pipeline.
+4. The agent calls only `notebook_context` and `notebook_command`.
+5. The browser notebook validates proposals and computes answers from actual saved records.
+6. Financial proposals remain drafts. Actual user confirmations or existing UI controls
+   enter the same financial executor; there is no model approve/save tool.
+
+Text entered in a connected conversation uses that same session. Enabling **Help
+understand my words** starts a text-only session on demand, without microphone capture.
+**Read replies aloud** controls audio for text-only sessions and statement readback.
+The native voice-session consent covers the ongoing microphone conversation.
+No provider key is exposed in the frontend. No transaction database is copied to Python.
+Notebook context exposes bounded employer names/IDs, local date and pending state;
+query tools return only the requested results. Native model history remains ephemeral.
+
+The old transcript-forwarding worker, Node model proxy, HTTP audio recorder and
+REST STT/TTS endpoints have been removed. Browser-native speech is only the local
+compatibility path; it never runs concurrently with the cloud session.
+See [integration boundaries](docs/VOICE_INTEGRATION.md) and
+[code provenance/license](voice-runtime/UPSTREAM.md).
+
+## Configure the native voice runtime
+
+Use a running LiveKit server/project. This repo does not install another copy.
+The root `.env` (from `.env.example`) supplies the matching LiveKit URL/key/secret
+and `LIVEKIT_ENABLED=true` to Sakshi's Node token issuer. Restart `npm run dev`.
+The issuer remains development-only; public deployment requires authenticated
+user/room authorization. LiveKit room membership is not production business auth.
+
+In a second terminal:
+
+```powershell
+cd voice-runtime
+uv sync --locked --group dev
+# Only if you do not already have a private file:
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+# Configure actual provider credentials, endpoints and accessible models in .env.
+uv run python -m app.main download-files
+uv run python -m app.main dev
+```
+
+Python 3.13 and uv are required for the worker. No Voice-Starter repository or its
+commit history is needed to run Sakshi. The copied subset is self-contained.
+For text-only model assistance with read-aloud off, only the selected LLM key is
+required; unused STT/TTS clients are not constructed. Microphone sessions and cloud
+readback require their corresponding speech credentials.
+
+Provider selection can use `STT_PROVIDER`, `LLM_PROVIDER`, `TTS_PROVIDER`, models,
+languages and voices, or reviewed YAML profiles. Restart the worker/new session
+after a change. The application remains Sakshi; starter demo UI, examples,
+PostgreSQL/Redis, MCP services and installers are not part of this integration.
+
+The default Sarvam path uses `saaras:v4`/`codemix` and native streaming `bulbul:v3`
+with `shubh`. The pinned 1.8.12 plugin supports both constructors and Telugu,
+Hindi and Indian English. `sarvam_realtime` is an explicitly selected, separately
+subscribed provider; that installed constructor pins `saaras:v3-realtime` and does
+not accept a `model` argument. V4 Flash TTS requires compatible per-language voice
+names. Do not reuse v3 speaker names with v4 Flash. Model/voice support is validated
+before inference. See [Sarvam compatibility evidence](docs/SARVAM_COMPATIBILITY.md).
+Provider fallback requires explicit compatible configuration, never silent vendor changes.
+
+## Financial and conversation behavior
+
+- Money uses safe integer paise; no model or floating-point ledger arithmetic.
+- Corrections invalidate earlier confirmation. Duplicate transactions require a decision.
+- Same operation/call IDs cannot repeat a side effect or change their argument meaning.
+- Queries support earned, received and closing balance, named/all employers and date ranges.
+  Last N days includes today; N months ago means that past calendar month.
+  Closing balances carry earlier debt; advances do not cancel another employer's debt.
+- Native history handles open-ended follow-ups; tools fetch current notebook facts.
+  Offline language understanding remains a bounded English/Telugu/Hindi grammar.
+- New speech interrupts native audio/tool reads. Disconnect invalidates stale callbacks;
+  an uncertain save must be checked on screen, never assumed rolled back.
+- Combined work/payment entries share a date. Use separate entries for different dates.
+- Statements use preview + browser print-to-PDF; WhatsApp remains an explicit draft handoff.
+- The existing frontend, supplied palette, responsive navigation and manual voice-panel
+  disclosure are preserved; this branch changes architecture, not product features.
+
+## Checks
+
+```powershell
 npm test
 npm run build
-npm start
-```
-
-Open http://localhost:8787. Build output lives in `dist/` and `dist-server/`. A deployment needs those folders, `package.json`, the lockfile, and dependencies installed with `npm ci --omit=dev`. Run `npm start` from that directory and serve it through HTTPS for microphone and PWA features away from localhost. Set the host's `PORT` and optional Sarvam environment variables. The production service worker caches the shell after an online visit.
-
-## Conversation and ledger flow
-
-1. **Speak or type.** Tap the microphone or submit a typed command. Sarvam receives a short clip through Express when live voice is configured. Browser speech is available on supported devices in zero-key mode.
-2. **Review.** The deterministic parser extracts the employer, work, amounts and date. Sakshi asks short questions when it needs more information. A combined command previews earnings and payments separately, with the net change.
-3. **Confirm.** Say a confirmation or use **Yes, save** after reviewing the draft. Changes return the conversation to review. Any active entry for the same employer, date and kind triggers an explicit add/correct/same question, even if its amount differs. Bare yes cannot choose. Corrections select one existing record and read back old and new amounts before a fresh confirmation. Skipping one duplicate part keeps the other part for review.
-4. **Save.** A single IndexedDB write adds the confirmed rows. Command IDs make retries idempotent. Browsers with Web Locks also serialize duplicate checks across tabs. Corrections add a reversal and replacement, preserving the original.
-5. **Review and share.** Ledger shows each employer's history and balance. Statement shows entries, opening and closing balances, period totals and the worker-maintained-record notice. WhatsApp opens a draft for the selected employer. The PDF action opens the browser print dialog.
-
-## Code map
-
-| Code | Responsibility |
-| --- | --- |
-| `src/nlu`, `src/conversation`, `src/i18n` | Deterministic interpretation, conversation state and language-specific replies |
-| `src/domain`, `src/storage` | Integer-paise ledger, append-only history, statement calculation and persistence |
-| `src/voice`, `server` | Speech provider adapters, request bounds, timing and the credentialed Sarvam proxy |
-| `src/ui`, `public` | Three screens, isolated practice and the offline app shell |
-
-The domain owns all arithmetic and can run without React, a network connection or a speech provider. Practice uses an independent, in-memory ledger that resets when you exit it.
-
-## Voice contract
-
-The server uses Saaras `saaras:v4` in `codemix` mode, with employer names and aliases serialized as a JSON array in the multipart `keyterms` field. Bulbul `bulbul:v4-flash` uses `language_code` and documented conversational voices for Telugu, Hindi, and English. Audio clips are sent to the configured speech provider and the app does not retain them. [Saaras REST](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/rest-api) · [Keyterms](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/how-to/keyterms) · [Bulbul REST](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/rest-api) · [Voice catalog](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices)
-
-## Boundaries and verification
-
-- Live Sarvam audio and device latency require a valid key, microphone and speaker. The **Voice timings** panel reports samples collected on the device.
-- Browser speech availability and offline synthesis depend on device voices and the browser. The typed workflow and cached ledger are independent of speech services.
-- Date speech covers today and yesterday. For work and payment on different dates, enter two commands. Use the screen's date controls for statement ranges and ledger filtering.
-- The parser covers the demo phrases, common regional number words and Indian currency formatting. Open-ended language, compound number variants and some code-mixed clauses may need rephrasing or typing. Navigation, core Speak controls and spoken replies follow the selected language. Controls, recovery messages, statement headings and shared statement text follow the selected language. Fluent-speaker review remains important.
-- PDF is browser print-to-PDF. The system fonts and printer settings affect the result. WhatsApp handoff needs connectivity and an explicit send.
-- OTP, authentication, cloud sync, automated backups, reminders, salary automation, the optional LLM resolver and continuous duplex audio are deferred.
-
-## Verification and deployment controls
-
-Run `npm test` and `npm run build`. For production browser regressions:
-
-```sh
-npx playwright install chromium
 npm run test:browser
+cd voice-runtime
+uv run pytest -q
+uv run ruff check app tests
 ```
 
-Browser tests start the compiled app on port 8790 with cloud voice disabled.
-They exercise real IndexedDB, cross-tab Web Locks, language switching, keyboard
-focus, responsive layout, denied recognition, offline reload and statement print
-CSS. Speech events are mocked; they do not measure real speech accuracy or sound.
-Test screenshots and a Telugu print PDF are written under ignored `test-results/`.
-
-STT has a 12-second total client deadline and TTS has an 8-second deadline,
-including response bodies. Both fall back without automatically retrying paid
-provider calls. Playback has a watchdog, and a partly spoken reply is never
-replayed through another provider. Endpointing is conservative energy detection,
-not speaker verification. Only confirmation/add-employer questions use the short
-endpoint; amount/name/date answers allow longer pauses. Old confirmations expire
-and must be reviewed again after two minutes.
-
-`VOICE_IP_PER_MINUTE`, `VOICE_GLOBAL_PER_MINUTE`, `VOICE_DAILY_REQUESTS` and
-`VOICE_CONCURRENCY` bound paid speech attempts. Daily counters reset at UTC
-midnight, are per process, and reset on restart. Set provider-side spending limits
-as well; multiple replicas need a shared external limiter. `TRUST_PROXY` must list
-only actual proxy IPs/subnets controlled by your deployment; leave it empty for
-direct serving. Docker Compose passes all these settings through.
-
-Production builds embed a content-derived version in `sw.js`. New workers wait
-for existing tabs to close; the last complete shell remains available offline.
-Records remain local to the browser and origin. PDFs are human-readable copies,
-not restorable notebook backups. Switching domains does not move records.
-
-See [VERIFICATION.md](VERIFICATION.md) for current evidence and device checks.
-
-
-Voice privacy: spoken readback is off by default across Speak, Ledger and Statement.
-Enable **Allow cloud readback** under **Speak > Settings** to permit replies
-(including employer names and amounts) to be sent to Sarvam or the browser voice
-service. Turning it off interrupts playback and blocks subsequent speech requests.
-Microphone consent is specific to the selected provider. If capture fails, switching
-to browser recognition requires a separate consent dialog; typing stays available.
+Browser checks require Playwright's Chromium (`npx playwright install chromium`)
+or an installed Chrome channel. They exercise the production app with synthetic
+voice failures. Unit tests exercise the native tool boundary, privacy/identity,
+replay, corrections, confirmations and actual provider constructors without inference.
+Live speech quality, hosted tool selection and physical interruption latency require
+working credentials, a running LiveKit server and microphone/speakers. Mocked tests
+are not evidence of live multilingual accuracy. Verification is recorded separately.

@@ -1,9 +1,16 @@
+import {
+  Mic,
+  NotebookTabs,
+  FileText,
+  SlidersHorizontal,
+  BookOpen,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Employer, Lang, Transaction } from "../domain/types";
 import { createSession, type Mode } from "./session";
 import { createVoiceKit } from "./voice";
 import { VoiceMetricsCollector } from "../voice/metrics";
-import Speak from "./Speak";
+import Speak, { type ChatMessage } from "./Speak";
 import Ledger from "./Ledger";
 import Statement from "./Statement";
 import { ui } from "../i18n/ui";
@@ -24,7 +31,7 @@ function savePreference(key: string, value: string) {
   }
 }
 
-export type Tab = "speak" | "ledger" | "statement";
+export type Tab = "speak" | "ledger" | "statement" | "settings";
 const LANGS: { id: Lang; label: string }[] = [
   { id: "te-IN", label: "తెలుగు" },
   { id: "hi-IN", label: "हिन्दी" },
@@ -33,9 +40,18 @@ const LANGS: { id: Lang; label: string }[] = [
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("speak");
+  const mainRef = useRef<HTMLElement>(null);
+  const previousTab = useRef(tab);
+  useEffect(() => {
+    if (previousTab.current === tab) return;
+    previousTab.current = tab;
+    mainRef.current?.scrollTo(0, 0);
+    mainRef.current?.focus({ preventScroll: true });
+  }, [tab]);
   const [lang, setLang] = useState<Lang>(
     () => LANGS.find((l) => l.id === preference("sakshi.lang"))?.id ?? "te-IN",
   );
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [mode, setMode] = useState<Mode>("real");
   const [workerName, setWorkerName] = useState(
     () => preference("sakshi.name") || "",
@@ -43,12 +59,19 @@ export default function App() {
   const [online, setOnline] = useState(navigator.onLine);
   const t = ui(lang);
   const [sarvam, setSarvam] = useState(false);
+  const [llm, setLlm] = useState(false);
+  const [livekit, setLivekit] = useState(false);
+  const modelAvailable = useRef(false);
   const [records, setRecords] = useState<{
     session: ReturnType<typeof createSession>;
     employers: Employer[];
     txs: Transaction[];
   }>();
   const [storageError, setStorageError] = useState(false);
+  const [statementPeriod, setStatementPeriod] = useState<{
+    from?: string;
+    to?: string;
+  }>();
   const [statementFor, setStatementFor] = useState<string | undefined>();
   const langRef = useRef(lang);
   langRef.current = lang;
@@ -57,10 +80,11 @@ export default function App() {
     () => createSession(mode, () => langRef.current),
     [mode],
   );
+  useEffect(() => setMessages([]), [session]);
   const currentSession = useRef(session),
     refreshId = useRef(0);
   currentSession.current = session;
-  const kit = useMemo(() => createVoiceKit(sarvam), [sarvam]);
+  const kit = useMemo(() => createVoiceKit(livekit), [livekit]);
   const metrics = useMemo(() => new VoiceMetricsCollector(), []);
 
   const refresh = useCallback(async () => {
@@ -97,7 +121,12 @@ export default function App() {
       })
         .then((r) => r.json())
         .then((j) => {
-          if (!controller.signal.aborted) setSarvam(!!j.sarvam);
+          if (!controller.signal.aborted) {
+            setSarvam(!!j.sarvam);
+            setLlm(!!j.llm);
+            setLivekit(!!j.livekit);
+            modelAvailable.current = !!j.llm;
+          }
         })
         .catch(() => {
           /* Preserve configured provider through a temporary outage. */
@@ -165,40 +194,41 @@ export default function App() {
           ];
 
   return (
-    <div className="app-shell mx-auto flex h-full max-w-md flex-col bg-paper">
+    <div
+      data-screen={tab}
+      className="app-shell mx-auto flex h-full flex-col bg-paper"
+    >
       <a className="skip-link no-print" href="#main-content">
         {t("Skip to content")}
       </a>
       <header className="no-print flex items-center justify-between px-5 pt-4">
-        <h1 className="brand text-xl font-bold text-green-700">
+        <h1 className="brand text-xl font-bold text-brand-700">
           <span className="brand-mark" aria-hidden="true">
-            s
+            <BookOpen size={21} strokeWidth={1.7} />
           </span>
           Sakshi
         </h1>
-        <select
-          aria-label={t("Language")}
-          value={lang}
-          onChange={(e) => setLang(e.target.value as Lang)}
-          className="min-h-[56px] rounded-lg border border-green-700/30 bg-white px-3 text-base"
+        <button
+          className="account-button"
+          aria-label={t("Settings")}
+          aria-current={tab === "settings" ? "page" : undefined}
+          onClick={() => setTab(tab === "settings" ? "speak" : "settings")}
         >
-          {LANGS.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.label}
-            </option>
-          ))}
-        </select>
+          <SlidersHorizontal aria-hidden="true" size={20} strokeWidth={1.7} />
+          <span>{t("Settings")}</span>
+        </button>
       </header>
-      {mode === "practice" && (
-        <div className="no-print mx-5 mt-2 rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold text-white">
-          {t("Practice notice")}
-        </div>
-      )}
       <main
+        ref={mainRef}
         id="main-content"
         tabIndex={-1}
         className="min-h-0 flex-1 overflow-y-auto px-5 pb-6"
       >
+        {mode === "practice" && (
+          <div className="no-print mx-5 mt-2 rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold text-white">
+            {t("Practice notice")}
+          </div>
+        )}
         {!online && (
           <p role="status" className="notice mt-4">
             {t("Offline notice")}
@@ -226,14 +256,42 @@ export default function App() {
           </p>
         ) : (
           <>
-            {tab === "speak" && (
+            {tab === "settings" && (
+              <div className="page-heading">
+                <h2>{t("Settings")}</h2>
+                <label className="field-label">
+                  {t("Language")}
+                  <select
+                    aria-label={t("Language")}
+                    value={lang}
+                    onChange={(e) => setLang(e.target.value as Lang)}
+                    className="min-h-[56px] rounded-lg border border-brand-700/30 bg-white px-3 text-base"
+                  >
+                    {LANGS.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
+            {(tab === "speak" || tab === "settings") && (
               <Speak
                 {...shared}
+                settings={tab === "settings"}
+                messages={messages}
+                setMessages={setMessages}
                 mode={mode}
                 setMode={setMode}
                 setTab={setTab}
-                setStatementFor={setStatementFor}
+                setStatementFor={(id, period) => {
+                  setStatementFor(id);
+                  setStatementPeriod(period);
+                }}
                 sarvam={sarvam}
+                llm={llm}
+                livekit={livekit}
                 setWorkerName={(n) => {
                   setWorkerName(n);
                   savePreference("sakshi.name", n);
@@ -242,22 +300,33 @@ export default function App() {
             )}
             {tab === "ledger" && <Ledger {...shared} />}
             {tab === "statement" && (
-              <Statement {...shared} initialEmployer={statementFor} />
+              <Statement
+                {...shared}
+                initialEmployer={statementFor}
+                initialPeriod={statementPeriod}
+              />
             )}
           </>
         )}
       </main>
       <nav
         aria-label={t("Main navigation")}
-        className="no-print grid grid-cols-3 border-t border-green-700/20 bg-white pb-[env(safe-area-inset-bottom)]"
+        className="no-print grid grid-cols-3 border-t border-brand-700/20 bg-white pb-[env(safe-area-inset-bottom)]"
       >
         {tabs.map(([id, label]) => (
           <button
             key={id}
             onClick={() => setTab(id)}
             aria-current={tab === id}
-            className={`text-base font-semibold ${tab === id ? "text-green-700 border-t-4 border-green-700" : "text-ink/60 border-t-4 border-transparent"}`}
+            className={`text-base font-semibold ${tab === id ? "text-brand-700 border-t-4 border-brand-700" : "text-ink/60 border-t-4 border-transparent"}`}
           >
+            {id === "speak" ? (
+              <Mic aria-hidden="true" size={21} />
+            ) : id === "ledger" ? (
+              <NotebookTabs aria-hidden="true" size={21} />
+            ) : (
+              <FileText aria-hidden="true" size={21} />
+            )}
             {label}
           </button>
         ))}

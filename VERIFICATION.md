@@ -1,4 +1,117 @@
+# Main integration and financial safeguards - 29 November 2026
+
+- Merged main's payment-denial, exact-amount duplicate, ambiguous-choice and Web Locks compatibility fixes into the Voice-Starter architecture. Preserved both branches' changes when resolving controller and browser-test conflicts.
+- Added native notebook-tool regressions for denying a model-proposed payment and refusing to skip a different-amount duplicate. Native LLM understanding remains in AgentSession; the shared device executor enforces financial safety.
+- All 169 TypeScript tests passed; production build passed. The existing 25 browser scenarios passed. Main's additional denial/save/reload scenario passed after adapting its assertions to the current draft UI (26 scenarios verified in total).
+- Python runtime was unchanged by this merge; its prior 49 tests and lint checks remain the applicable verification. Live provider speech quality and physical latency remain unverified as described below.
+
+---
+
+# Voice-Starter architecture integration — 29 November 2026
+
+This section supersedes the earlier voice architecture and verification counts below.
+
+- Local branch: `refactor/voice-starter-foundation`, created from `feat/conversation-orchestrator` at `2adf36bd1d641ed31760b64d8fca62c816d3e139`.
+- Reused Voice-Starter main snapshot `ea46b1911a3f0c186c3d092f9289c2f85fdf8d2d` by copying/adapting code, without importing commits or history. Provenance and MIT notice are retained under `voice-runtime`.
+- One native AgentSession owns configurable STT/LLM/TTS, conversational history, interruption and tool execution. Removed the transcript-only worker, custom cloud recorder, REST speech adapters and Node model loop. Browser speech/local parsing remain the existing no-key compatibility mode.
+- Financial tools read or propose only. Actual user confirmation passes through the existing device financial executor. Exact-paise calculations, IndexedDB, duplicate checks, corrections, statements, practice isolation, offline shell and existing screens remain in Sakshi.
+- TypeScript: 162 tests passed across 12 suites, including contextual queries, clarification, correction, unsafe wording, confirmation replay, stale calls, session authentication, microphone ownership and readback.
+- Python: 49 tests passed; Ruff lint and format checks passed. Tests cover native tools, provider constructors/options, configuration, optional speech stages and notebook boundaries. Worker CLI import/startup help passed.
+- Production build passed. The native LiveKit client is loaded on demand; its approximately 605 KB minified chunk triggers Vite's size advisory. Initial application JavaScript is approximately 294 KB minified.
+- Chrome: 25 production-browser scenarios passed, covering mobile/desktop layouts, financial flows, voice-panel behavior, failed session fallback, cancellation, persistence, offline operation and PDF flow.
+- Sarvam compatibility was checked against the installed pinned 1.8.12 plugin and official references. Synthetic constructor checks do not establish live account access or speech quality.
+- No live STT/LLM/TTS inference, physical microphone interruption or end-to-end latency benchmark was performed. These require configured provider credentials and a running LiveKit worker. The token issuer retains the existing development-only authorization boundary; public deployment needs authenticated room issuance.
+- No GitHub push was performed.
+
+---
 # Release audit
+
+## Supplied palette and home-panel correction
+
+- Replaced the dark green theme with the supplied pale blue reference, restrained blue actions, indigo user bubbles, sand assistant bubbles and desaturated charcoal-blue navigation. Updated native form controls, browser chrome and PWA colors.
+- Installed Lucide React for navigation, settings, voice, send, disclosure and recent-update icons. The white curved area is now a blurred text-exit edge above the conversation, not an animated waveform.
+- Manual collapse survives recognition, processing and reply playback; a new capture/session or typed submission opens it again. A browser regression exercises the recognition-to-reply transition and next capture.
+- Production build and 25 Chrome browser scenarios passed, including all existing financial/persistence regressions. Final native-control and screenshot checks followed the last palette adjustment. Earlier unit verification remains 161 passing tests; ledger arithmetic was unchanged in this UI revision.
+
+
+## Sketch implementation and date-aware queries — 29 November 2026
+
+This section supersedes earlier screen-layout and query-scope notes below.
+
+- Implemented the supplied Home, employer-history and statement sketches with a graphite/green theme, compact totals, white voice waveform, expandable conversation and recent updates. Home scrolls as a page; conversation has its own bounded window and follows new replies.
+- Employer selection and Apply-based dates are visible above the overview and selected history. Transactions open in a full-screen detail dialog. Statements use shortcut periods, editable dates, a scrollable preview and export actions below it.
+- Read questions use a shared typed metric/employer/date query. Saved ledger records compute exact amounts locally. Supported local English/Telugu/Hindi date grammar includes last N days/weeks/months, previous calendar months and explicit ISO ranges; ambiguous dates/names ask for clarification. Optional model tool proposals use the same validation and arithmetic.
+- Closing balances carry prior debt; received/earned totals use the requested interval. All-employer debts do not offset unrelated advances. A read clarification invalidates a previous save confirmation.
+- Final production build passed. All 161 unit tests across 11 suites passed. All 24 Chrome browser scenarios passed against the production preview, including 320/1440 layouts, voice expansion, query follow-ups, full-screen details, partial payments, offline persistence and PDF generation.
+- Rendered Telugu and all-employer PDFs were checked: white print output, readable script, A4 margins and separate employer pages. Phone screen captures were inspected.
+- Live paid speech/model services and physical microphone/speaker latency were not measured. The local parser remains bounded grammar; it is not unrestricted Siri-style understanding. The optional LiveKit bundle remains dynamically loaded and triggers Vite's size advisory.
+
+
+
+## Conversation interface redesign
+
+- Home is a bounded, 60-message conversation view with user/assistant alignment,
+  automatic following, fixed totals and composer, and a reduced-motion voice indicator.
+  Conversation text stays in memory across tabs; saved financial records remain durable.
+- Employer overview contains names and lifetime balances. A separate detail screen
+  shows newest-first transactions with running balances, corrections and reversals.
+- Period presets replace default paired calendars. Custom dates remain available.
+- PDF preview/export supports one or all employers, transaction detail and name choices.
+  Browser Save as PDF remains the export mechanism, with A4 margins and page separation.
+- Settings use plain task labels; provider names, disabled setup controls and timing
+  diagnostics are removed from the settings UI. External processing still requires consent.
+- Payment confirmation no longer mistakes an entry's negative balance change for an advance.
+- Build/typecheck passed; 140 TypeScript tests passed. All 20 browser scenarios were
+  checked against the production build in installed Chrome, including focused reruns.
+  The cached headless browser intermittently timed out creating pages on this machine.
+- Phone/desktop screenshots and rendered Telugu/multi-employer PDFs were inspected.
+  These checks do not measure live provider latency or actual speech quality.
+
+## Conversation orchestration branch
+
+This section supersedes the previous MVP audit below for branch
+`feat/conversation-orchestrator`.
+
+- Production build and TypeScript: passed.
+- TypeScript unit/storage/transport tests: 139 passed across 10 suites.
+- Browser suite: 17 passed in local Chromium against the production build;
+  the four new consent/model/LiveKit recovery checks were rerun after final UI changes.
+- Native Python worker checks: 6 passed against pinned LiveKit Agents 1.8.12.
+  Provider construction/capabilities, RPC output, no retry on timeout, cancellation,
+  ignored turns and the turn budget are checked without paid calls.
+- npm dependency installation audit: zero reported vulnerabilities.
+- Visual inspection: cloud understanding/readback settings at phone width;
+  checkbox size/shrink was corrected following screenshot inspection.
+
+The local interpreter now composes amount spans and action cues jointly, handles
+both clause orders, preserves uncertainty and separates date digits from money.
+Employer script matching uses a generic consonant fold over notebook names;
+the previous demo-surname substitution table was removed. Collisions ask for a
+choice. Native language number vocabularies and grammar rules remain explicit data;
+this is not an open-ended local language model or guaranteed arbitrary transliteration.
+
+Model proposals share the existing financial dialogue controller. Strict command
+validation excludes save/approve/delete tools, converts decimal money to integer
+paise and rejects unknown fields, invalid dates and invented employer IDs. No key
+or consent means no model request. Model failure/invalid output uses the local
+interpreter with a 30-second circuit breaker. Leaving the screen or revoking
+consent aborts pending interpretation before draft mutation.
+
+The optional LiveKit worker transports streaming speech to the same interpretation
+path through authenticated-in-room agent RPC. A ready handshake precedes microphone
+capture. Browser deduplication rejects conflicting turn IDs, bounds retained results
+and holds the microphone lease through late permission resolution. The worker
+speaks only the browser's verified reply, with no second LLM conversation loop.
+Token grants are room-scoped, expire after five minutes and publish microphone only.
+Anonymous issuance requires explicit development mode and is disabled in production.
+Worker sessions cap time/turns; native speech consumption is separate from Node's
+HTTP provider limiter. See README for deployment and quota boundaries.
+
+Not verified: real model tool accuracy, paid streaming speech, a complete physical
+LiveKit call, audible native-language quality, noisy-room recognition, or physical
+end-to-end latency. Browser model responses/speech and RPCs were mocked. SDK
+construction tests prove interface compatibility, not provider integration success.
+The native SDK is a separate lazy-loaded bundle; zero-key typing does not load it.
 
 ## Current improvement branch verification
 
@@ -130,7 +243,14 @@ Atomic storage, repeat-confirmation protection, append-only corrections and priv
 
 - Both parts of a combined wage command currently share one effective date. Use separate commands for work and payment on different days.
 - Today and yesterday are supported for spoken date handling. Statement date ranges are available on screen. The parser handles its supported phrases and can ask for rephrasing when language is ambiguous.
-- The optional schema-validated LLM fallback and continuous duplex voice are deferred. Voice is intentionally tap-per-turn.
+- Historical note: the original MVP deferred model interpretation and continuous voice. The conversation branch above adds optional model tools and local-development LiveKit sessions.
 - PDF uses browser print-to-PDF. Script rendering and pagination depend on browser and installed fonts.
 - The local workspace was the implementation reference. A Voice Starter repository URL was not supplied.
 - A public deployment, hackathon submission and Git push were outside the requested ZIP delivery.
+
+### Multilingual totals and voice control follow-up
+
+The three summary cards share label/amount grid rows, so wrapped Telugu/Hindi labels keep all amounts aligned. Indigo, sand and pale-blue tints identify earned, received and outstanding totals without changing their order or relying on color alone. The top audio icon and composer microphone share one consent-aware start/stop action. Tab navigation remains at the bottom at every breakpoint. Direct browser checks verified amount alignment and bottom navigation for English, Telugu and Hindi at 320, 390 and 1440 pixels.
+The three focused browser regressions passed, including the top icon opening consent/capture and manual collapse across the reply.
+
+Responsive correction: phone/tablet widths below 900px keep bottom navigation; laptop widths restore the sidebar. The phone shell keeps navigation outside the scrolling content and limits header text beside the voice control. Narrow-phone, landscape/large-text, responsive-screen and multilingual alignment checks passed (3 browser scenarios). This supersedes the earlier all-breakpoint bottom-navigation note.

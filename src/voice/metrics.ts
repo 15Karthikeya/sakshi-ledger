@@ -1,4 +1,5 @@
 export type MetricName =
+  | "understanding"
   | "endpointDelay"
   | "stt"
   | "intent"
@@ -20,7 +21,10 @@ export class VoiceMetricsCollector {
       | "no_speech"
       | "playback_completed"
       | "playback_canceled"
-      | "playback_failed",
+      | "playback_failed"
+      | "understanding_local"
+      | "understanding_completed"
+      | "understanding_fallback",
   ) {
     this.outcomes.push(name);
     if (this.outcomes.length > 200) this.outcomes.shift();

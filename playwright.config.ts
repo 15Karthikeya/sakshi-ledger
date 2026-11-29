@@ -12,9 +12,14 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "node dist-server/index.js",
+    command: "node dist-server/server/index.js",
     url: "http://127.0.0.1:8790",
-    env: { PORT: "8790", SARVAM_API_KEY: "" },
+    env: {
+      PORT: "8790",
+      SARVAM_API_KEY: "",
+      LLM_API_KEY: "",
+      LIVEKIT_API_SECRET: "",
+    },
     reuseExistingServer: false,
   },
 });

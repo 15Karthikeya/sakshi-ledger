@@ -2,8 +2,20 @@ export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
-      colors: { paper: "#FAF7F0", ink: "#1B1F1C", green: { 700: "#14532D", 800: "#0F3F22", 100: "#E3EFE6" }, amber: { 700: "#9A5B00" } },
-      fontFamily: { sans: ['"Noto Sans Telugu"', '"Noto Sans Devanagari"', "system-ui", "sans-serif"] },
+      colors: {
+        paper: "#E9F5FF",
+        ink: "#253445",
+        brand: { 700: "#245DA6", 800: "#234F89", 100: "#DCECFF" },
+        amber: { 700: "#9A5B00" },
+      },
+      fontFamily: {
+        sans: [
+          '"Noto Sans Telugu"',
+          '"Noto Sans Devanagari"',
+          "system-ui",
+          "sans-serif",
+        ],
+      },
     },
   },
   plugins: [],

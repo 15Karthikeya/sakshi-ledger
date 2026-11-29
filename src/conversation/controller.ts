@@ -1,3 +1,6 @@
+import { commandToParsed } from "../nlu/commandAdapter";
+import { queryLedger } from "../domain/queries";
+import type { LedgerQuery } from "../nlu/queries";
 import { ui } from "../i18n/ui";
 import { formatINR } from "../domain/money";
 import { norm } from "../nlu/text";
@@ -22,6 +25,8 @@ import {
   classifyKind,
   type IntentResolver,
   type Parsed,
+  type ParseContext,
+  parseUtterance,
 } from "../nlu/parser";
 
 export type Phase =
@@ -77,7 +82,12 @@ export interface Reply {
   draft?: DraftView;
   saved?: Transaction[];
   alreadySaved?: boolean;
-  navigate?: { screen: "statement"; employerId?: string };
+  navigate?: {
+    screen: "statement";
+    employerId?: string;
+    period?: { from?: string; to?: string };
+  };
+  queryResult?: ReturnType<typeof queryLedger>;
   balances?: {
     employerId: string;
     name: string;
@@ -101,6 +111,7 @@ export class ConversationController {
   private pending: Pending | null = null;
   private busy = false;
   private lastSay = "";
+  private lastQuery?: LedgerQuery;
   private confirmationOfferedAt = 0;
   private time() {
     return (this.d.now?.() ?? new Date()).getTime();
@@ -181,7 +192,70 @@ export class ConversationController {
     return this.reply(say);
   }
 
-  async handle(text: string): Promise<Reply> {
+  private context(employers: Employer[], signal?: AbortSignal): ParseContext {
+    return {
+      employers,
+      query: this.lastQuery,
+      today: this.today(),
+      hasDraft: this.hasDraft(),
+      lang: this.d.getLang(),
+      pending: this.pending?.type,
+      draft: this.draft
+        ? {
+            employerId: this.draft.employer?.id,
+            earnedPaise: this.draft.earnedPaise,
+            paidPaise: this.draft.paidPaise,
+            date: this.draft.date,
+            version: this.draft.version,
+          }
+        : undefined,
+      signal,
+    };
+  }
+  async conversationContext() {
+    const context = this.context(await this.d.ledger.employers());
+    return { ...context, pending: this.pending?.type, phase: this.phase };
+  }
+  invalidateConfirmation() {
+    if (this.draft) {
+      this.pending = { type: "WHAT_CHANGE" };
+      this.confirmationOfferedAt = 0;
+      this.phase = "CLARIFYING";
+    }
+  }
+  /** Native model proposals enter the same domain executor, never another parser. */
+  propose(command: unknown, signal?: AbortSignal) {
+    return this.handle("", signal, command);
+  }
+  /** Only actual user input may answer confirmations or select a pending choice. */
+  async preflight(
+    text: string,
+    signal?: AbortSignal,
+  ): Promise<Reply | undefined> {
+    const parsed = parseUtterance(
+      text,
+      this.context(await this.d.ledger.employers(), signal),
+    );
+    const direct = ["CONFIRM", "CANCEL", "REPEAT"].includes(parsed.intent);
+    const selection =
+      this.pending &&
+      ((this.pending.type === "PICK_EMPLOYER" &&
+        parsed.employer.status === "match") ||
+        (this.pending.type === "DUPLICATE" && !!classifyDuplicate(text)) ||
+        (this.pending.type === "PICK_RECORD" &&
+          /^(?:[1-9]|first|second|third|fourth|fifth)$/i.test(text.trim())) ||
+        (this.pending.type === "ADD_EMPLOYER" && (parsed.yes || parsed.no)) ||
+        (this.pending.type === "AMOUNT_KIND" && !!classifyKind(text)));
+    if (direct || selection || parsed.invalidAmount || parsed.negatedPayment)
+      return this.handle(text, signal);
+    return undefined;
+  }
+
+  async handle(
+    text: string,
+    signal?: AbortSignal,
+    proposal?: unknown,
+  ): Promise<Reply> {
     if (this.busy)
       return {
         ignored: true,
@@ -193,11 +267,12 @@ export class ConversationController {
     this.phase = "PROCESSING";
     try {
       const employers = await this.d.ledger.employers();
-      const parsed = await this.d.resolver.resolve(text, {
-        employers,
-        today: this.today(),
-        hasDraft: this.hasDraft(),
-      });
+      const context = this.context(employers, signal);
+      const parsed =
+        proposal === undefined
+          ? await this.d.resolver.resolve(text, context)
+          : commandToParsed(proposal, "", context);
+      signal?.throwIfAborted();
       if (parsed.negatedPayment) return await this.denyPayment(parsed);
       if (parsed.invalidAmount) {
         // An attempted correction invalidates the previous confirmation offer.
@@ -211,15 +286,55 @@ export class ConversationController {
       ) {
         const r = await this.answerQuery(parsed, employers);
         if (this.hasDraft()) {
+          // A yes to a new clarification must not approve an older financial draft.
+          if (
+            !this.pending &&
+            (parsed.ambiguousDate ||
+              parsed.employer.status === "unknown" ||
+              (parsed.employer.status === "ambiguous" &&
+                !parsed.query?.employerIds?.length))
+          ) {
+            this.pending = { type: "WHAT_CHANGE" };
+          }
           this.phase = this.pending ? "CLARIFYING" : "CONFIRMING";
           return this.reply(r.say, { ...r, phase: this.phase });
         }
         return r;
       }
+      if (proposal !== undefined && this.pending) {
+        const pending = this.pending.type;
+        if (
+          ["ADD_EMPLOYER", "PICK_EMPLOYER", "EMPLOYER_NAME"].includes(
+            pending,
+          ) &&
+          parsed.employer.status !== "none"
+        ) {
+          return await this.applyEmployer(parsed.employer);
+        }
+        if (
+          ["AMOUNT", "AMOUNT_KIND", "WHAT_CHANGE"].includes(pending) &&
+          (parsed.earnedPaise !== undefined ||
+            parsed.paidPaise !== undefined ||
+            parsed.neutralPaise !== undefined ||
+            parsed.date ||
+            parsed.employer.status !== "none")
+        ) {
+          this.pending = null;
+          return await this.applyCorrection(parsed);
+        }
+      }
       if (this.pending) return await this.handlePending(parsed, text);
       if (this.draft) return await this.handleDraft(parsed);
       return await this.handleNew(parsed);
     } catch (e) {
+      if (signal?.aborted)
+        return {
+          ignored: true,
+          say: "",
+          phase: this.phase,
+          expectsAnswer: false,
+        };
+      if (proposal !== undefined) this.invalidateConfirmation();
       console.error(e);
       this.phase = "ERROR";
       return this.reply(this.m().error());
@@ -262,6 +377,7 @@ export class ConversationController {
     switch (p.intent) {
       case "LOG_WORK":
       case "LOG_PAYMENT":
+        this.lastQuery = undefined;
         return this.startDraft(p);
       case "CLARIFY":
         return this.startDraft(p);
@@ -492,6 +608,7 @@ export class ConversationController {
           this.correctionReadback() + this.m().confirm(this.facts()),
         );
       case "CORRECT":
+      case "CLARIFY":
         return this.applyCorrection(p);
       default:
         return this.reply(this.m().unknown());
@@ -501,7 +618,7 @@ export class ConversationController {
   /** Every correction bumps the version and re-asks: an earlier "yes" can never carry over. */
   private async applyCorrection(p: Parsed): Promise<Reply> {
     const d = this.draft!;
-    if (p.extraAmounts) {
+    if (p.extraAmounts || p.intent === "CLARIFY") {
       this.pending = { type: "WHAT_CHANGE" };
       this.phase = "CLARIFYING";
       this.confirmationOfferedAt = 0;
@@ -559,7 +676,8 @@ export class ConversationController {
 
   private hasExactDuplicate(records: Transaction[]): boolean {
     const d = this.draft!;
-    const amount = records[0].type === "WORK_LOGGED" ? d.earnedPaise : d.paidPaise;
+    const amount =
+      records[0].type === "WORK_LOGGED" ? d.earnedPaise : d.paidPaise;
     return records.some((record) => record.amountPaise === amount);
   }
 
@@ -671,7 +789,12 @@ export class ConversationController {
     const m = this.m();
     const txs = await this.d.ledger.transactions();
     this.phase = "REVIEWING";
-    if (p.ambiguousDate) return this.reply(this.askDate());
+    if (p.ambiguousDate)
+      return this.reply(
+        p.query
+          ? ui(this.d.getLang())("Query date clarification")
+          : this.askDate(),
+      );
     if (p.intent === "GENERATE_STATEMENT") {
       const e =
         p.employer.status === "match"
@@ -682,13 +805,48 @@ export class ConversationController {
       if (p.employer.status === "ambiguous")
         return this.reply(m.askPick(p.employer.candidates.map(displayName)));
       if (p.employer.status === "unknown") return this.reply(m.askEmployer());
-      return this.reply(e ? m.statementReady(e.name) : m.askEmployer(), {
-        navigate: { screen: "statement", employerId: e?.id },
+      return this.reply(
+        m.statementReady(e?.name ?? ui(this.d.getLang())("All employers")),
+        {
+          navigate: {
+            screen: "statement",
+            employerId: e?.id,
+            period: { from: p.query?.from, to: p.query?.to },
+          },
+        },
+      );
+    }
+    if (p.employer.status === "ambiguous" && !p.query?.employerIds?.length)
+      return this.reply(m.askPick(p.employer.candidates.map(displayName)));
+    if (p.employer.status === "unknown" && !p.query?.employerIds?.length)
+      return this.reply(m.askEmployer());
+    if (p.query) {
+      const ids =
+        p.query.employerIds ??
+        (p.employer.status === "match" ? [p.employer.employer.id] : undefined);
+      const query = { ...p.query, employerIds: ids };
+      const result = queryLedger(
+        txs,
+        employers,
+        query,
+        this.today(),
+        this.d.getLang(),
+      );
+      this.lastQuery = query;
+      return this.reply(result.say, {
+        queryResult: result,
+        balances: result.rows.map((row) => ({
+          employerId: row.employerId,
+          name: row.name,
+          balancePaise: summarize(txs, {
+            employerId: row.employerId,
+            to: result.to,
+          }).balancePaise,
+          kind: summarize(txs, { employerId: row.employerId, to: result.to })
+            .kind,
+        })),
       });
     }
-    if (p.employer.status === "ambiguous")
-      return this.reply(m.askPick(p.employer.candidates.map(displayName)));
-    if (p.employer.status === "unknown") return this.reply(m.askEmployer());
     if (p.week) {
       const from = addDays(this.today(), -6);
       const byId = indexById(txs);

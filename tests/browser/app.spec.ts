@@ -22,6 +22,8 @@ async function english(page: Page) {
   await expect(page.getByLabel("Type your entry")).toBeVisible();
 }
 async function command(page: Page, text: string) {
+  if (!(await page.getByLabel("Type your entry").isVisible()))
+    await page.getByRole("button", { name: "Speak", exact: true }).click();
   await page.getByLabel("Type your entry").fill(text);
   await page.getByRole("button", { name: "Send", exact: true }).click();
 }
@@ -56,7 +58,7 @@ test("worker records compound amount, rejects invalid correction, pays, reloads 
     fullPage: true,
   });
   await page.getByRole("button", { name: "Ledger", exact: true }).click();
-  await expect(page.locator(".ledger-card")).toContainText("₹350 Pending");
+  await expect(page.locator(".ledger-card")).toContainText("₹350Pending");
   await page.screenshot({
     path: "test-results/ledger-phone.png",
     fullPage: true,
@@ -85,6 +87,7 @@ test("two real tabs refresh after a write and practice remains isolated", async 
   await expect(second.locator(".balance-display")).toHaveText("₹0");
   await addWork(page);
   await expect(second.locator(".balance-display")).toHaveText("₹550");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page
     .getByRole("button", { name: "Try practice mode", exact: true })
     .click();
@@ -99,7 +102,9 @@ test("selected language persists and consent traps focus then restores it", asyn
   page,
 }) => {
   await english(page);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByLabel("Language", { exact: true }).selectOption("hi-IN");
+  await page.locator("nav button").first().click();
   await expect(page.locator("html")).toHaveAttribute("lang", "hi-IN");
   await page.getByRole("button", { name: "दबाकर बोलें", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "माइक्रोफ़ोन इस्तेमाल करें?" });
@@ -236,6 +241,12 @@ test("denied microphone recovers to typing without starting another recognition 
     });
   });
   await english(page);
+  if (
+    !(await page
+      .getByRole("button", { name: "Tap and speak", exact: true })
+      .isVisible())
+  )
+    await page.getByRole("button", { name: "Speak", exact: true }).click();
   await page
     .getByRole("button", { name: "Tap and speak", exact: true })
     .click();
@@ -245,9 +256,7 @@ test("denied microphone recovers to typing without starting another recognition 
     .click();
   await expect(page.getByRole("alert")).toContainText("permission denied");
   await command(page, "Sharma ji 500 ka kaam kiya");
-  await expect(
-    page.getByRole("status").filter({ hasText: "is new" }),
-  ).toBeVisible();
+  await expect(page.locator(".chat-line.assistant").last()).toBeVisible();
 });
 
 test("Telugu labels fit and statement print output uses the same localized data", async ({
@@ -255,12 +264,11 @@ test("Telugu labels fit and statement print output uses the same localized data"
 }) => {
   await english(page);
   await addWork(page);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByLabel("Language", { exact: true }).selectOption("te-IN");
+  await page.locator("nav button").first().click();
   await expect(page.locator("html")).toHaveAttribute("lang", "te-IN");
-  await expect(page.getByText("Saved. Sharma:", { exact: false })).toHaveCount(
-    0,
-  );
-  await expect(page.getByText("మీకు రావాల్సిన జీతం")).toBeVisible();
+  await expect(page.getByText("రావాల్సిన మొత్తం")).toBeVisible();
   await page.screenshot({
     path: "test-results/speak-telugu.png",
     fullPage: true,
@@ -290,7 +298,7 @@ test("zero-key API rejects cross-site voice use and returns explicit API errors"
     (
       await request.post("/api/tts", { data: { text: "Test", lang: "en-IN" } })
     ).status(),
-  ).toBe(503);
+  ).toBe(404);
   expect(
     (
       await request.post("/api/stt", {
@@ -326,6 +334,12 @@ test("a late spoken yes after leaving Speak cannot save the old draft", async ({
   await english(page);
   await addWork(page);
   await command(page, "Sharma ji 600 ka kaam kiya");
+  if (
+    !(await page
+      .getByRole("button", { name: "Tap and speak", exact: true })
+      .isVisible())
+  )
+    await page.getByRole("button", { name: "Speak", exact: true }).click();
   await page
     .getByRole("button", { name: "Tap and speak", exact: true })
     .click();
@@ -357,9 +371,9 @@ test("cloud readback requires explicit opt-in for typed replies and can be revok
 }) => {
   let requests = 0;
   await page.route("**/api/health", (route) =>
-    route.fulfill({ json: { sarvam: true } }),
+    route.fulfill({ json: { livekit: true } }),
   );
-  await page.route("**/api/tts", (route) => {
+  await page.route("**/api/voice-session", (route) => {
     requests++;
     return route.fulfill({ status: 503, json: { error: "test fallback" } });
   });
@@ -367,9 +381,9 @@ test("cloud readback requires explicit opt-in for typed replies and can be revok
   await addWork(page);
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(requests).toBe(0);
-  await page.getByText("Settings", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   const optin = page.getByRole("checkbox", {
-    name: "Allow cloud readback",
+    name: "Read replies aloud",
     exact: false,
   });
   await expect(optin).not.toBeChecked();
@@ -379,6 +393,7 @@ test("cloud readback requires explicit opt-in for typed replies and can be revok
   await expect(
     page.getByRole("button", { name: "Tap and speak", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await optin.uncheck();
   const previous = requests;
   await command(page, "Sharma balance");
@@ -392,7 +407,7 @@ test("cloud readback requires explicit opt-in for typed replies and can be revok
     .getByRole("button", { name: "Hear explanation", exact: true })
     .click();
   await expect(page.getByRole("alert")).toContainText(
-    "enable Allow cloud readback",
+    "enable Read replies aloud",
   );
   expect(requests).toBe(previous);
 });
@@ -401,7 +416,10 @@ test("microphone provider failure offers fallback but waits for separate consent
   page,
 }) => {
   await page.route("**/api/health", (route) =>
-    route.fulfill({ json: { sarvam: true } }),
+    route.fulfill({ json: { livekit: true } }),
+  );
+  await page.route("**/api/voice-session", (route) =>
+    route.fulfill({ status: 503, json: { error: "test unavailable" } }),
   );
   await page.addInitScript(() => {
     (window as any).browserStarts = 0;
@@ -423,10 +441,16 @@ test("microphone provider failure offers fallback but waits for separate consent
   });
   await english(page);
   // Wait for the cloud provider health selection, not just the initial screen.
-  await page.getByText("Settings", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(
-    page.getByText("Audio is sent to a cloud service", { exact: false }),
+    page.getByRole("checkbox", { name: "Read replies aloud", exact: false }),
   ).toBeVisible();
+  if (
+    !(await page
+      .getByRole("button", { name: "Tap and speak", exact: true })
+      .isVisible())
+  )
+    await page.getByRole("button", { name: "Speak", exact: true }).click();
   await page
     .getByRole("button", { name: "Tap and speak", exact: true })
     .click();
@@ -462,14 +486,496 @@ test("missing JavaScript returns 404 instead of the SPA shell", async ({
   expect(await response.text()).not.toContain("<html");
 });
 
-test("denying a pending payment keeps only the confirmed work", async ({ page }) => {
+test("unavailable native conversation falls back to the local notebook without repeated starts", async ({
+  page,
+}) => {
+  let starts = 0;
+  await page.route("**/api/health", (route) =>
+    route.fulfill({ json: { livekit: true } }),
+  );
+  await page.route("**/api/voice-session", (route) => {
+    starts++;
+    return route.fulfill({ status: 503, json: { error: "test unavailable" } });
+  });
   await english(page);
-  await command(page, "Sharma ji ke ghar five hundred ka kaam kiya, 200 rupaye mile");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("checkbox", { name: "Help understand my words", exact: false })
+    .check();
+  await command(page, "Nirmala earned 750");
+  await command(page, "yes");
+  await command(page, "yes");
+  await expect(page.locator(".balance-display")).toHaveText("₹750");
+  await command(page, "Nirmala received 125");
+  await command(page, "yes");
+  await expect(page.locator(".balance-display")).toHaveText("₹625");
+  expect(starts).toBe(1);
+});
+
+test("leaving Speak cancels native session startup without creating a late draft", async ({
+  page,
+}) => {
+  let requested = false,
+    release!: () => void;
+  await page.route("**/api/health", (route) =>
+    route.fulfill({ json: { livekit: true } }),
+  );
+  await page.route("**/api/voice-session", async (route) => {
+    requested = true;
+    await new Promise<void>((r) => (release = r));
+    await route
+      .fulfill({ status: 503, json: { error: "test" } })
+      .catch(() => {});
+  });
+  await english(page);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("checkbox", { name: "Help understand my words", exact: false })
+    .check();
+  await command(page, "Anjali earned 750");
+  await expect.poll(() => requested).toBe(true);
+  await page.getByRole("button", { name: "Ledger", exact: true }).click();
+  release();
+  await page.getByRole("button", { name: "Speak", exact: true }).click();
+  await expect(page.getByLabel("Type your entry")).toBeEnabled();
+  await expect(page.locator(".review-card")).toHaveCount(0);
+  await expect(page.locator(".balance-display")).toHaveText("₹0");
+});
+
+test("LiveKit needs explicit session consent and a failed session recovers to typing", async ({
+  page,
+}) => {
+  let calls = 0;
+  await page.route("**/api/health", (route) =>
+    route.fulfill({ json: { livekit: true, llm: false, sarvam: false } }),
+  );
+  await page.route("**/api/voice-session", (route) => {
+    calls++;
+    return route.fulfill({ status: 403, json: { error: "test disabled" } });
+  });
+  await english(page);
+  const start = page.getByRole("button", {
+    name: "Tap and speak",
+    exact: true,
+  });
+  await start.click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "streams through LiveKit",
+  );
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Not now", exact: true })
+    .click();
+  expect(calls).toBe(0);
+  await start.click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Allow", exact: true })
+    .click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Could not connect the voice conversation",
+  );
+  expect(calls).toBe(1);
+  await command(page, "Nirmala earned 500");
+  await expect(page.locator(".chat-line.assistant").last()).toBeVisible();
+});
+
+test("preferences are separate from recording and preserve an unconfirmed draft", async ({
+  page,
+}) => {
+  await english(page);
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await expect(page.getByText("Voice timings", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Try practice mode", exact: true }),
+  ).toHaveCount(0);
+  await command(page, "Anjali earned 500");
+  await command(page, "yes");
+  await expect(page.locator(".review-card")).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByLabel("Language", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Type your entry")).toHaveCount(0);
+  await page.getByRole("button", { name: "Speak", exact: true }).click();
+  await expect(page.locator(".review-card")).toBeVisible();
+  await expect(page.locator(".balance-display")).toHaveText("₹0");
+  await page.getByRole("button", { name: "Yes, save", exact: true }).click();
+  await expect(page.locator(".balance-display")).toHaveText("₹500");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const width of [320, 375, 768, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await expect(
+      page.getByRole("button", { name: "Tap and speak", exact: true }),
+    ).toBeVisible();
+    await page.locator("main").evaluate((el) => (el.scrollTop = 0));
+    await page.screenshot({
+      path: `test-results/redesign-home-${width}.png`,
+      fullPage: true,
+    });
+  }
+});
+
+test("employer overview opens a separate timeline with partial payments and running balances", async ({
+  page,
+}) => {
+  await english(page);
+  await command(page, "Sharma earned 1000");
+  await command(page, "yes");
+  await command(page, "yes");
+  let paid = 0;
+  for (const amount of [500, 200, 100]) {
+    await command(page, `Sharma received ${amount}`);
+    await page.getByRole("button", { name: "Yes, save", exact: true }).click();
+    await expect(page.getByLabel("Type your entry")).toBeEnabled();
+    if (await page.locator(".review-card").count()) {
+      await command(page, "another");
+      await page
+        .getByRole("button", { name: "Yes, save", exact: true })
+        .click();
+    }
+    paid += amount;
+    await expect(page.locator(".balance-display")).toHaveText(
+      `₹${1000 - paid}`,
+    );
+  }
+  await expect(page.locator(".balance-display")).toHaveText("₹200");
+  await expect(page.locator(".conversation-totals > div").nth(1)).toContainText(
+    "₹800",
+  );
+  await command(page, "Anjali earned 700");
+  await command(page, "yes");
+  await command(page, "yes");
+  await page.getByRole("button", { name: "Ledger", exact: true }).click();
+  await expect(page.locator(".ledger-card")).toHaveCount(2);
+  await expect(page.locator("input[type=date]")).toHaveCount(2);
+  await expect(
+    page.locator(".ledger-card").filter({ hasText: "Sharma" }),
+  ).toContainText("₹200");
+  await expect(
+    page.locator(".ledger-card").filter({ hasText: "Anjali" }),
+  ).toContainText("₹700");
+  await page
+    .locator(".ledger-card")
+    .filter({ hasText: "Sharma" })
+    .getByRole("button")
+    .click();
+  await expect(page.locator(".employer-list")).toHaveCount(0);
+  await expect(page.locator(".history-row")).toHaveCount(4);
+  await expect(page.locator(".history-row").first()).toContainText("₹100");
+  await expect(
+    page.locator(".history-row").first().locator(".running-balance"),
+  ).toContainText("₹200");
+  await expect(page.locator(".history-row").last()).toContainText("₹1,000");
+  await page.screenshot({
+    path: "test-results/employer-timeline.png",
+    fullPage: true,
+  });
+  await page.getByLabel("From", { exact: true }).fill("2026-11-30");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Back to employers", exact: true })
+    .click();
+  await expect(page.locator(".ledger-card")).toHaveCount(2);
+  await expect(page.locator(".balance-display")).toHaveText("₹900");
+  await page.getByRole("button", { name: "Statement", exact: true }).click();
+  await expect(page.locator(".statement-page")).toHaveCount(2);
+  await page
+    .getByLabel("Employer", { exact: true })
+    .selectOption({ label: "Sharma" });
+  await expect(page.locator(".statement-page")).toHaveCount(1);
+  await page.getByText("More options", { exact: true }).click();
+  await page
+    .getByRole("checkbox", { name: "Include each transaction", exact: true })
+    .uncheck();
+  await expect(page.locator("#statement-print table")).toHaveCount(0);
+  await expect(page.locator("#statement-print")).toContainText("₹200 Pending");
+  await page
+    .getByRole("checkbox", { name: "Include each transaction", exact: true })
+    .check();
+  await page.getByLabel("Employer", { exact: true }).selectOption("all");
+  await page.emulateMedia({ media: "print" });
+  await page.pdf({
+    path: "test-results/all-employers.pdf",
+    format: "A4",
+    printBackground: true,
+  });
+  await expect(page.locator(".statement-page")).toHaveCount(2);
+});
+
+test("conversation keeps recent context visible while totals and input stay fixed", async ({
+  page,
+}) => {
+  await english(page);
+  await addWork(page);
+  for (let i = 0; i < 32; i++) await command(page, "Sharma balance");
+  await expect(page.locator(".chat-line")).toHaveCount(60);
+  await expect(page.locator(".chat-line.user").last()).toContainText(
+    "Sharma balance",
+  );
+  await expect(page.locator(".chat-line.assistant").last()).toContainText(
+    "550",
+  );
+  await expect(page.locator(".chat-line.assistant").last()).toBeInViewport();
+  const user = await page.locator(".chat-line.user > p").last().boundingBox();
+  const assistant = await page
+    .locator(".chat-line.assistant > p")
+    .last()
+    .boundingBox();
+  expect(user!.x).toBeGreaterThan(assistant!.x);
+  expect(
+    await page.locator(".conversation-log").evaluate((el) => el.scrollTop),
+  ).toBeGreaterThan(0);
+  await page.locator("main").evaluate((el) => (el.scrollTop = 0));
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(page.getByLabel("Type your entry")).toBeInViewport();
+  await expect(page.locator(".conversation-totals")).toBeInViewport();
+  await page.getByRole("button", { name: "Ledger", exact: true }).click();
+  await page.getByRole("button", { name: "Speak", exact: true }).click();
+  await expect(page.locator(".chat-line")).toHaveCount(60);
+  await page.getByRole("button", { name: "Expand voice", exact: true }).click();
+  await expect(page.locator(".chat-line.assistant").last()).toBeInViewport();
+  await page.screenshot({
+    path: "test-results/conversation-small.png",
+    fullPage: true,
+  });
+});
+
+test("sketch voice panel keeps captions when collapsed and expands for a new turn", async ({
+  page,
+}) => {
+  await english(page);
+  await expect(
+    page.getByRole("button", { name: "Expand voice", exact: true }),
+  ).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".voice-caption")).toBeVisible();
+  await page.screenshot({
+    path: "test-results/reference-home-collapsed.png",
+    fullPage: true,
+    animations: "disabled",
+  });
+  await page.getByRole("button", { name: "Expand voice", exact: true }).click();
+  await expect(page.getByRole("log")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Collapse voice", exact: true })
+    .click();
+  await expect(page.getByRole("log")).toBeHidden();
+  await command(page, "How much do all employers owe me?");
+  await expect(
+    page.getByRole("button", { name: "Collapse voice", exact: true }),
+  ).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".recent-updates")).toBeVisible();
+  await expect(page.locator(".conversation-totals > div")).toHaveCount(3);
+});
+
+test("sketch history opens full-screen transaction details and export choices apply explicitly", async ({
+  page,
+}) => {
+  await english(page);
+  await addWork(page);
+  await page.getByRole("button", { name: "Ledger", exact: true }).click();
+  await page.locator(".ledger-card button").click();
+  await expect(page.getByLabel("Employer", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("From", { exact: true })).toBeVisible();
+  const transaction = page
+    .getByRole("button", { name: /Transaction details:/ })
+    .first();
+  await transaction.click();
+  const dialog = page.getByRole("dialog", {
+    name: "Transaction details",
+    exact: true,
+  });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("₹550");
+  const box = await dialog.boundingBox();
+  expect(box!.width).toBe(390);
+  expect(box!.height).toBe(844);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(transaction).toBeFocused();
+  await page.getByRole("button", { name: "Statement", exact: true }).click();
+  for (const name of [
+    "All time",
+    "1 week",
+    "2 weeks",
+    "3 weeks",
+    "1 month",
+    "2 months",
+    "1 year",
+  ])
+    await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+  const old = await page.locator("#statement-print").innerText();
+  await page.getByRole("button", { name: "1 month", exact: true }).click();
+  await expect
+    .poll(() => page.locator("#statement-print").innerText())
+    .toBe(old);
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect
+    .poll(() => page.locator("#statement-print").innerText())
+    .not.toBe(old);
+  await expect(
+    page.getByRole("button", { name: "Save PDF", exact: true }),
+  ).toBeVisible();
+});
+
+test("date-scoped voice understanding reads payments and carries a follow-up employer", async ({
+  page,
+}) => {
+  await english(page);
+  await addWork(page);
+  await command(page, "Sharma received 200");
+  await page.getByRole("button", { name: "Yes, save", exact: true }).click();
+  await command(page, "How much has Sharma paid me last five days?");
+  await expect(page.locator(".chat-line.assistant").last()).toContainText(
+    "Received: ₹200",
+  );
+  await command(page, "one month ago");
+  await expect(page.locator(".chat-line.assistant").last()).toContainText(
+    "Received: ₹0",
+  );
+  await command(page, "How much total do all employers owe me?");
+  await expect(page.locator(".chat-line.assistant").last()).toContainText(
+    "₹350",
+  );
+  await expect(page.locator(".balance-display")).toHaveText("₹350");
+  await page.screenshot({
+    path: "test-results/sketch-query-phone.png",
+    fullPage: true,
+  });
+});
+
+test("sketch layouts fit phone and desktop widths without horizontal scrolling", async ({
+  page,
+}) => {
+  await english(page);
+  await addWork(page);
+  for (const width of [320, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const tab of ["Speak", "Ledger", "Statement"]) {
+      await page.getByRole("button", { name: tab, exact: true }).click();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+      await page.screenshot({
+        path: `test-results/sketch-${tab}-${width}.png`,
+        fullPage: true,
+        animations: "disabled",
+      });
+    }
+  }
+});
+
+test("manual voice collapse survives recognition and reply, then fresh capture opens it", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    class Recognition {
+      onstart?: () => void;
+      start() {
+        (window as any).pendingRecognition = this;
+        this.onstart?.();
+      }
+      abort() {}
+      stop() {}
+    }
+    Object.defineProperty(window, "SpeechRecognition", { value: Recognition });
+  });
+  await english(page);
+  await page
+    .getByRole("button", { name: "Voice control", exact: true })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Allow", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Collapse voice", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Collapse voice", exact: true })
+    .click();
+  await page.evaluate(() => {
+    const r = (window as any).pendingRecognition;
+    r.onresult({
+      results: [[{ transcript: "How much do all employers owe me?" }]],
+    });
+    r.onend();
+  });
+  await expect(page.locator(".voice-caption")).toContainText("0");
+  await expect(
+    page.getByRole("button", { name: "Expand voice", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("log")).toBeHidden();
+  await page
+    .getByRole("button", { name: "Tap and speak", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Collapse voice", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Collapse voice", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Expand voice", exact: true }).click();
+  await expect(page.getByRole("log")).toBeVisible();
+});
+
+test("translated totals align with responsive phone and laptop navigation", async ({
+  page,
+}) => {
+  await english(page);
+  for (const lang of ["en-IN", "te-IN", "hi-IN"]) {
+    await page.evaluate(
+      (lang) => localStorage.setItem("sakshi.lang", lang),
+      lang,
+    );
+    await page.reload();
+    await expect(page.locator(".conversation-totals strong")).toHaveCount(3);
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      const positions = await page
+        .locator(".conversation-totals strong")
+        .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().top));
+      expect(Math.max(...positions) - Math.min(...positions)).toBeLessThan(1);
+      const nav = await page.locator(".app-shell > nav").boundingBox();
+      expect(nav!.y + nav!.height).toBeLessThanOrEqual(845);
+      if (width < 900) expect(nav!.y).toBeGreaterThan(700);
+      else {
+        expect(nav!.x).toBeLessThan(200);
+        expect(nav!.width).toBeLessThan(240);
+      }
+      expect(
+        await page
+          .locator(".conversation-totals > div")
+          .evaluateAll(
+            (els) =>
+              new Set(els.map((e) => getComputedStyle(e).backgroundColor)).size,
+          ),
+      ).toBe(3);
+    }
+  }
+});
+
+test("denying a pending payment keeps only the confirmed work", async ({
+  page,
+}) => {
+  await english(page);
+  await command(
+    page,
+    "Sharma ji ke ghar five hundred ka kaam kiya, 200 rupaye mile",
+  );
   await expect(page.getByText("Sharma is new.")).toBeVisible();
   await command(page, "yes");
-  await expect(page.getByText("₹500 work, ₹200 received", { exact: false })).toBeVisible();
+  await expect(
+    page.getByText("₹500 work, ₹200 received", { exact: false }),
+  ).toBeVisible();
   await command(page, "I didn't receive 200");
-  await expect(page.getByText("₹500 work, ₹500 pending", { exact: false })).toBeVisible();
+  await expect(page.locator(".review-card")).toContainText("Earned: \u20b9500");
+  await expect(page.locator(".review-card")).not.toContainText("Received:");
   await page.getByRole("button", { name: "Yes, save" }).click();
   await expect(page.locator(".balance-display")).toHaveText("₹500");
   await page.reload();

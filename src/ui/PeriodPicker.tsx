@@ -1,0 +1,111 @@
+﻿import { useEffect, useState } from "react";
+import { addDays, addMonths, isoDate, validDate } from "../domain/dates";
+import type { Lang } from "../domain/types";
+import { ui } from "../i18n/ui";
+export interface Period {
+  from: string;
+  to: string;
+}
+export default function PeriodPicker({
+  lang,
+  earliest,
+  value,
+  onChange,
+  layout = "shortcuts",
+}: {
+  lang: Lang;
+  earliest: string;
+  value: Period;
+  onChange: (value: Period) => void;
+  layout?: "shortcuts" | "dates";
+}) {
+  const t = ui(lang),
+    today = isoDate(new Date());
+  const [draft, setDraft] = useState(value),
+    [choice, setChoice] = useState(
+      value.from === earliest && value.to === today ? "all" : "custom",
+    );
+  useEffect(() => setDraft(value), [value.from, value.to]);
+  const valid =
+    validDate(draft.from) &&
+    validDate(draft.to) &&
+    draft.from <= draft.to &&
+    draft.to <= today;
+  const options = [
+    ["all", "All time"],
+    ["7", "1 week"],
+    ["14", "2 weeks"],
+    ["21", "3 weeks"],
+    ["m1", "1 month"],
+    ["m2", "2 months"],
+    ["m12", "1 year"],
+  ] as const;
+  return (
+    <div className={`period-picker ${layout}`}>
+      {layout === "shortcuts" && (
+        <fieldset className="period-shortcuts">
+          <legend>{t("Show records for")}</legend>
+          {options.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={choice === id}
+              onClick={() => {
+                setChoice(id);
+                setDraft({
+                  from:
+                    id === "all"
+                      ? earliest
+                      : id.startsWith("m")
+                        ? addMonths(today, -Number(id.slice(1)))
+                        : addDays(today, 1 - Number(id)),
+                  to: today,
+                });
+              }}
+            >
+              {t(label)}
+            </button>
+          ))}
+        </fieldset>
+      )}
+      <div className="custom-period">
+        <label className="field-label">
+          {t("From")}
+          <input
+            type="date"
+            value={draft.from}
+            max={draft.to || today}
+            onChange={(e) => {
+              setChoice("custom");
+              setDraft({ ...draft, from: e.target.value });
+            }}
+          />
+        </label>
+        <label className="field-label">
+          {t("To")}
+          <input
+            type="date"
+            value={draft.to}
+            max={today}
+            onChange={(e) => {
+              setChoice("custom");
+              setDraft({ ...draft, to: e.target.value });
+            }}
+          />
+        </label>
+      </div>
+      {!valid && (
+        <p role="alert" className="error-note">
+          {t("Invalid range")}
+        </p>
+      )}
+      <button
+        className="secondary-button period-apply"
+        disabled={!valid}
+        onClick={() => onChange(draft)}
+      >
+        {t("Apply")}
+      </button>
+    </div>
+  );
+}

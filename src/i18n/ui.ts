@@ -2,9 +2,108 @@ import type { Lang } from "../domain/types";
 
 // Visible controls and recovery messages share the same language as spoken replies.
 const text = {
+  "Query date clarification": [
+    "ఏ తేదీల లెక్కలు కావాలి? గత ఐదు రోజులు, గత నెల లేదా మొదటి, చివరి తేదీలు చెప్పండి.",
+    "कौन सी तारीखों का हिसाब चाहिए? पिछले पाँच दिन, पिछला महीना या शुरू और अंत की तारीख बताएँ।",
+  ],
+
+  "Total earned": ["మొత్తం సంపాదన", "कुल कमाई"],
+  "Recent updates": ["ఇటీవలి లావాదేవీలు", "हाल के लेन-देन"],
+  "Expand voice": ["వాయిస్ విస్తరించండి", "वॉइस खोलें"],
+  "Collapse voice": ["వాయిస్ కుదించండి", "वॉइस समेटें"],
+  Apply: ["వర్తింపజేయండి", "लागू करें"],
+  "Transaction details": ["లావాదేవీ వివరాలు", "लेन-देन का विवरण"],
+  "Close details": ["వివరాలు మూసివేయండి", "विवरण बंद करें"],
+  "1 week": ["1 వారం", "1 सप्ताह"],
+  "2 weeks": ["2 వారాలు", "2 सप्ताह"],
+  "3 weeks": ["3 వారాలు", "3 सप्ताह"],
+  "1 month": ["1 నెల", "1 महीना"],
+  "2 months": ["2 నెలలు", "2 महीने"],
+  "1 year": ["1 సంవత్సరం", "1 साल"],
+
+  "More options": ["మరిన్ని ఎంపికలు", "और विकल्प"],
+  "Include each transaction": ["ప్రతి లావాదేవీ చేర్చండి", "हर लेन-देन शामिल करें"],
+  "Show my name": ["నా పేరు చూపించండి", "मेरा नाम दिखाएँ"],
+
+  "To collect": ["రావాల్సిన మొత్తం", "लेना बाकी"],
+  "Received so far": ["ఇప్పటివరకు అందినది", "अब तक मिले"],
+  "All saved records": ["సేవ్ చేసిన అన్ని లెక్కలు", "सभी दर्ज हिसाब"],
+  "Your conversation": ["మీ సంభాషణ", "आपकी बातचीत"],
+  "Voice control": ["వాయిస్ నియంత్రణ", "आवाज़ नियंत्रण"],
+  Speak: ["మాట్లాడండి", "बोलिए"],
+  "Speak naturally": ["సహజంగా మాట్లాడండి", "आसानी से बोलिए"],
+  "Tell Sakshi about your work or a payment.": [
+    "మీ పని లేదా అందిన డబ్బు గురించి చెప్పండి.",
+    "अपने काम या मिले पैसों के बारे में बताइए।",
+  ],
+  You: ["మీరు", "आप"],
+  "All time": ["అన్ని రోజులు", "पूरे समय का"],
+  "This month": ["ఈ నెల", "इस महीने"],
+  "Last 30 days": ["గత 30 రోజులు", "पिछले 30 दिन"],
+  "Choose dates": ["తేదీలు ఎంచుకోండి", "तारीखें चुनें"],
+  "Show records for": ["ఈ కాలపు లెక్కలు", "इस अवधि का हिसाब"],
+  "All employers": ["యజమానులందరూ", "सभी मालिक"],
+  "Back to employers": ["యజమానుల జాబితాకు", "मालिकों की सूची पर वापस"],
+  "Search employers": ["యజమాని పేరు వెతకండి", "मालिक का नाम खोजें"],
+  "No matching employers": ["ఆ పేరుతో యజమాని లేరు", "इस नाम का मालिक नहीं मिला"],
+  Transactions: ["లావాదేవీలు", "लेन-देन"],
+  "Work recorded": ["పని నమోదు", "काम दर्ज हुआ"],
+  Remaining: ["మిగిలినది", "बाकी"],
+  "Read replies aloud": ["జవాబులు చదివి వినిపించండి", "जवाब बोलकर सुनाएँ"],
+  "Reply voice privacy": [
+    "పేర్లు, మొత్తాలతో సహా జవాబులు చదవడానికి వాయిస్ సేవకు వెళ్ళవచ్చు.",
+    "जवाब सुनाने के लिए नाम और रकम सहित टेक्स्ट वॉइस सेवा को भेजा जा सकता है।",
+  ],
+  "Help understand my words": [
+    "నా మాటలను అర్థం చేసుకోవడంలో సహాయం",
+    "मेरी बात समझने में मदद",
+  ],
+  "Word help privacy": [
+    "మెరుగ్గా అర్థం చేసుకోవడానికి మీ మాటలు, యజమానుల పేర్లు, ప్రస్తుత నమోదు AI సేవకు పంపవచ్చు. ఆపినా సాధారణ నమోదు పనిచేస్తుంది.",
+    "बेहतर समझ के लिए आपकी बात, मालिकों के नाम और मौजूदा प्रविष्टि AI सेवा को भेजे जा सकते हैं। बंद होने पर भी सामान्य हिसाब चलता है।",
+  ],
+  "On this device": ["ఈ పరికరంలో", "इस डिवाइस पर"],
+  "Try with sample records": ["నమూనా లెక్కలతో ప్రయత్నించండి", "नमूना हिसाब से कोशिश करें"],
+  "Statement preview": ["వివరాల ముందుచూపు", "विवरण का पूर्वावलोकन"],
+  "Choose employer and period, then save or share.": [
+    "యజమాని, కాలం ఎంచుకుని సేవ్ చేయండి లేదా పంచుకోండి.",
+    "मालिक और अवधि चुनें, फिर सेव या साझा करें।",
+  ],
+  "New messages": ["కొత్త సందేశాలు", "नए संदेश"],
+  "Continue speaking": ["మాట్లాడటం కొనసాగించండి", "बोलते रहें"],
+
+  "View ledger": ["లెక్కలు చూడండి", "हिसाब देखें"],
+  Ledger: ["లెక్కలు", "हिसाब"],
+  "Start voice conversation": ["వాయిస్ సంభాషణ ప్రారంభించండి", "वॉइस बातचीत शुरू करें"],
+  "End voice conversation": ["వాయిస్ సంభాషణ ముగించండి", "वॉइस बातचीत समाप्त करें"],
+  "Live voice active": [
+    "మైక్ ఆన్‌లో ఉంది. మాట్లాడండి; ఆపడానికి సంభాషణ ముగించండి.",
+    "माइक चालू है। बोलें; रोकने के लिए बातचीत समाप्त करें।",
+  ],
+  "Live voice privacy": [
+    "ఈ సంభాషణలో మైక్ LiveKit ద్వారా ఎంచుకున్న వాయిస్ సేవలకు వెళ్తుంది. మీ మాటలు, అవసరమైన యజమాని పేర్లు, జీతం వివరాలు AI మోడల్‌కు వెళ్తాయి; జవాబులు వాయిస్ సేవకు వెళ్తాయి. రికార్డులు ఈ పరికరంలోనే ఉంటాయి. ముగిస్తే మైక్ ఆగుతుంది.",
+    "इस बातचीत में माइक LiveKit के ज़रिए चुनी गई वॉइस सेवाओं को भेजा जाता है। आपकी बातें और ज़रूरी नियोक्ता व मज़दूरी विवरण AI मॉडल को, और जवाब वॉइस सेवा को जाते हैं। रिकॉर्ड इस डिवाइस में रहते हैं। समाप्त करने पर माइक बंद होगा.",
+  ],
+  "Live voice failed": [
+    "సంభాషణ కనెక్ట్ కాలేదు. మళ్ళీ ప్రయత్నించండి లేదా టైప్ చేయండి.",
+    "बातचीत कनेक्ट नहीं हुई। फिर कोशिश करें या लिखें।",
+  ],
+  "Allow cloud understanding": [
+    "క్లౌడ్‌లో అర్థం చేసుకోవడానికి అనుమతించండి",
+    "क्लाउड में समझने की अनुमति दें",
+  ],
+  "Understanding privacy": [
+    "మీ మాటల టెక్స్ట్, యజమానుల పేర్లు, ప్రస్తుత డ్రాఫ్ట్ మోడల్ సేవకు వెళ్తాయి. మొత్తం లెడ్జర్ పంపము. ఆపితే స్థానిక పద్ధతి పనిచేస్తుంది.",
+    "आपका लिखा या बोला टेक्स्ट, मालिकों के नाम और मौजूदा ड्राफ्ट मॉडल सेवा को भेजे जाते हैं। पूरा खाता नहीं भेजा जाता। बंद करने पर स्थानीय समझ काम करती है।",
+  ],
+  "Local understanding active": ["స్థానికంగా అర్థం చేసుకుంటోంది", "स्थानीय समझ सक्रिय है"],
+  "Cloud understanding active": [
+    "క్లౌడ్ సహాయంతో అర్థం చేసుకుంటోంది",
+    "क्लाउड की सहायता से समझ सक्रिय है",
+  ],
   "Readback permission": [
-    "వినడానికి Speak → సెట్టింగ్‌లలో క్లౌడ్ రీడ్‌బ్యాక్ అనుమతించండి. పేర్లు, వేతనాలు వాయిస్ సేవకు వెళ్ళవచ్చు.",
-    "सुनने के लिए Speak → सेटिंग में क्लाउड रीडबैक की अनुमति दें। नाम और मज़दूरी वॉइस सेवा को भेजे जा सकते हैं।",
+    "వినడానికి సెట్టింగ్‌లలో జవాబులు చదివి వినిపించడం అనుమతించండి. పేర్లు, వేతనాలు వాయిస్ సేవకు వెళ్ళవచ్చు.",
+    "सुनने के लिए सेटिंग में जवाब बोलकर सुनाने की अनुमति दें। नाम और मज़दूरी वॉइस सेवा को भेजे जा सकते हैं।",
   ],
   "Try browser voice": ["బ్రౌజర్ వాయిస్ ప్రయత్నించండి", "ब्राउज़र वॉइस आज़माएँ"],
   "Allow cloud readback": [
@@ -12,8 +111,8 @@ const text = {
     "क्लाउड में जवाब पढ़ने की अनुमति दें",
   ],
   "Cloud readback privacy": [
-    "ఆపితే జవాబులు తెరపై మాత్రమే కనిపిస్తాయి. అనుమతిస్తే పేర్లు, వేతన మొత్తాలతో సహా జవాబులు Sarvam లేదా బ్రౌజర్ వాయిస్ సేవకు వెళ్తాయి. ఎప్పుడైనా ఆపవచ్చు.",
-    "बंद होने पर जवाब केवल स्क्रीन पर दिखेंगे। अनुमति देने पर नाम और मज़दूरी सहित जवाब Sarvam या ब्राउज़र वॉइस सेवा को भेजे जाते हैं। कभी भी बंद कर सकते हैं।",
+    "ఆపితే జవాబులు తెరపై మాత్రమే కనిపిస్తాయి. అనుమతిస్తే పేర్లు, జీతం మొత్తాలతో సహా జవాబులు ఎంచుకున్న వాయిస్ సేవకు లేదా బ్రౌజర్ వాయిస్ సేవకు వెళ్తాయి. ఎప్పుడైనా ఆపవచ్చు.",
+    "बंद होने पर जवाब केवल स्क्रीन पर दिखेंगे। अनुमति देने पर नाम और मज़दूरी सहित जवाब चुनी गई वॉइस सेवा या ब्राउज़र वॉइस सेवा को जाते हैं। कभी भी बंद कर सकते हैं.",
   ],
   Language: ["భాష", "भाषा"],
   Settings: ["సెట్టింగ్‌లు", "सेटिंग"],
@@ -196,10 +295,26 @@ const text = {
 } as const;
 export type UIKey = keyof typeof text;
 const english: Partial<Record<UIKey, string>> = {
+  "Query date clarification":
+    "Which dates should I check? Say last five days, last month, or a start and end date.",
+
+  "Reply voice privacy":
+    "Replies, including names and amounts, may be sent to a voice service to read aloud.",
+  "Word help privacy":
+    "Sends your words, employer names and current entry to an AI service for better understanding. Basic recording still works when this is off.",
+
+  "Live voice active":
+    "Microphone is on. Speak naturally; end the conversation to stop capture.",
+  "Live voice privacy":
+    "For this conversation your microphone streams through LiveKit to the configured speech services. Your words and relevant employer, draft and wage details reach the AI model; replies reach the speech service. Records remain on this device. Ending the conversation stops capture.",
+  "Live voice failed":
+    "Could not connect the voice conversation. Retry or type your entry.",
+  "Understanding privacy":
+    "Sends your text, employer names and the current draft to the configured model service. Your full ledger stays on this device. Turn off to use local understanding. Available when a model is configured.",
   "Readback permission":
-    "To hear this, enable Allow cloud readback in Speak → Settings. Names and wage amounts may be sent to the voice service.",
+    "To hear this, enable Read replies aloud in Settings. Names and wage amounts may be sent to the voice service.",
   "Cloud readback privacy":
-    "Off by default: replies appear on screen. When enabled, replies including employer names and wage amounts may be sent to Sarvam or your browser's voice service. Turn off anytime to stop playback and future requests.",
+    "Off by default: replies appear on screen. When enabled, replies including employer names and wage amounts may be sent to the configured speech service or your browser's voice service. Turn off anytime to stop playback and future requests.",
   "Share error": "Could not open WhatsApp. Allow popups or save a PDF instead.",
   "Mic busy":
     "The previous microphone request is still pending. Finish its permission prompt, then try again.",
