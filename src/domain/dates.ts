@@ -16,6 +16,19 @@ export function addDays(iso: string, n: number): string {
   const [y, m, d] = iso.split("-").map(Number);
   return isoDate(new Date(y, m - 1, d + n));
 }
+/** Calendar month arithmetic clamps Jan 31 to the final day of February. */
+export function addMonths(iso: string, n: number): string {
+  const [year, month, day] = iso.split("-").map(Number);
+  const target = new Date(year, month - 1 + n, 1, 12);
+  const last = new Date(
+    target.getFullYear(),
+    target.getMonth() + 1,
+    0,
+    12,
+  ).getDate();
+  target.setDate(Math.min(day, last));
+  return isoDate(target);
+}
 export function shortDate(iso: string, lang: Lang = "en-IN"): string {
   if (!validDate(iso)) return iso;
   return new Intl.DateTimeFormat(lang, {

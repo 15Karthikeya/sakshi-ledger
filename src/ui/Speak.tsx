@@ -31,7 +31,10 @@ interface Props extends Shared {
   mode: Mode;
   setMode: (m: Mode) => void;
   setTab: (t: Tab) => void;
-  setStatementFor: (id?: string) => void;
+  setStatementFor: (
+    id?: string,
+    period?: { from?: string; to?: string },
+  ) => void;
   sarvam: boolean;
   llm: boolean;
   livekit: boolean;
@@ -42,15 +45,19 @@ export default function Speak(p: Props) {
   const { session, lang, employers, txs, kit, metrics } = p,
     t = ui(lang);
   const chatRef = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
   const [following, setFollowing] = useState(true);
   const [reply, setReply] = useState<Reply | null>(null);
+  useEffect(() => {
+    if (reply?.draft) setExpanded(true);
+  }, [reply?.draft]);
   const [stage, setStage] = useState<CaptureStage>("idle");
   const [speaking, setSpeaking] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (following && chatRef.current)
       chatRef.current.scrollTop = chatRef.current.scrollHeight;
-  }, [p.messages, reply, busy, p.settings, following]);
+  }, [p.messages, reply, busy, p.settings, following, expanded]);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState("");
   const [consent, setConsent] = useState<number | null>(null);
@@ -214,7 +221,7 @@ export default function Speak(p: Props) {
       if (result.navigate) {
         if (!remote) await speak(result.say, endedAt);
         if (my === token.current) {
-          p.setStatementFor(result.navigate.employerId);
+          p.setStatementFor(result.navigate.employerId, result.navigate.period);
           p.setTab("statement");
         }
       } else if (!remote) void speak(result.say, endedAt);
@@ -512,6 +519,17 @@ export default function Speak(p: Props) {
               ? t("Waiting")
               : labels.tap;
   const captureActive = stage !== "idle";
+  useEffect(() => {
+    if (captureActive || speaking || live || busy) setExpanded(true);
+  }, [captureActive, speaking, live, busy]);
+  const totals = useMemo(() => summarize(txs), [txs]);
+  const recent = useMemo(
+    () =>
+      [...txs]
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, 8),
+    [txs],
+  );
   const inputDisabled = busy || stage === "transcribing";
   return (
     <section
@@ -524,261 +542,344 @@ export default function Speak(p: Props) {
             aria-label={t("All saved records")}
           >
             <div>
-              <span>{t("To collect")}</span>
-              <strong className="balance-display">
-                {formatINR(owed.total)}
-              </strong>
+              <span>{t("Total earned")}</span>
+              <strong>{formatINR(totals.earnedPaise)}</strong>
             </div>
             <div>
               <span>{t("Received so far")}</span>
               <strong>{formatINR(received)}</strong>
             </div>
-          </div>
-          <div className="conversation-heading">
             <div>
-              <h2>{t("Your conversation")}</h2>
-              <span className="conversation-state" role="status">
-                {status}
-              </span>
+              <span>{t("To collect")}</span>
+              <strong className="balance-display">
+                {formatINR(owed.total)}
+              </strong>
+            </div>
+          </div>
+          <div className={`voice-panel ${expanded ? "expanded" : "collapsed"}`}>
+            <div className="conversation-heading">
+              <div>
+                <h2>{t("Your conversation")}</h2>
+                <span className="conversation-state" role="status">
+                  {status}
+                </span>
+              </div>
+              <div
+                className={`voice-orbit ${captureActive || speaking || live ? "is-active" : ""}`}
+                aria-hidden="true"
+              >
+                <i />
+                <i />
+                <i />
+                <i />
+                <i />
+              </div>
+              <button
+                className="voice-expand"
+                aria-expanded={expanded}
+                aria-label={t(expanded ? "Collapse voice" : "Expand voice")}
+                onClick={() => setExpanded((v) => !v)}
+              >
+                <span aria-hidden="true">{expanded ? "⌃" : "⌄"}</span>
+              </button>
             </div>
             <div
-              className={`voice-orbit ${captureActive || speaking || live ? "is-active" : ""}`}
+              className={`voice-wave ${captureActive || speaking || live ? "active" : ""}`}
               aria-hidden="true"
             >
-              <i />
-              <i />
-              <i />
-              <i />
-              <i />
+              <svg viewBox="0 0 480 42" preserveAspectRatio="none">
+                <path d="M0 24 Q15 24 30 12 T60 24 T90 22 T120 10 T150 25 T180 20 T210 28 T240 12 T270 22 T300 28 T330 10 T360 24 T390 18 T420 24 T450 12 T480 24" />
+              </svg>
             </div>
-          </div>
-          <div
-            ref={chatRef}
-            className="conversation-log"
-            role="log"
-            aria-label={t("Your conversation")}
-            aria-live="polite"
-            aria-relevant="additions"
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              setFollowing(
-                el.scrollHeight - el.scrollTop - el.clientHeight < 70,
-              );
-            }}
-          >
-            {!p.messages.length && (
-              <div className="conversation-welcome">
-                <span className="welcome-symbol" aria-hidden="true">
-                  s
-                </span>
-                <h3>{t("Speak naturally")}</h3>
-                <p>{t("Tell Sakshi about your work or a payment.")}</p>
-                <p className="example-entry">“{labels.hint}”</p>
-              </div>
+            {!expanded && (
+              <p className="voice-caption">
+                {p.messages.at(-1)?.text ??
+                  t("Tell Sakshi about your work or a payment.")}
+              </p>
             )}
-            {p.messages.map((message) => (
-              <div key={message.id} className={`chat-line ${message.role}`}>
-                <span className="chat-author">
-                  {message.role === "user" ? t("You") : "Sakshi"}
-                </span>
-                <p>{message.text}</p>
-              </div>
-            ))}
-            {busy && (
-              <div className="chat-line assistant">
-                <span className="chat-author">Sakshi</span>
-                <p className="thinking-dots" aria-label={t("Waiting")}>
-                  <i />
-                  <i />
-                  <i />
-                </p>
-              </div>
-            )}
-            {d && (
-              <div className="review-card mt-4 rounded-2xl border-2 border-brand-700 bg-white p-4">
-                <p className="text-sm font-semibold text-brand-700">
-                  {t("Not saved")}
-                </p>
-                <h2 className="text-xl font-bold">
-                  {d.employerName ?? t("Employer")}
-                </h2>
-                {d.earnedPaise !== undefined && (
-                  <p>
-                    {t("Earned")}: <b>{formatINR(d.earnedPaise)}</b>{" "}
-                    {d.work ? workLabel(lang, d.work) : ""}
-                  </p>
-                )}
-                {d.paidPaise !== undefined && (
-                  <p>
-                    {t("Received")}: <b>{formatINR(d.paidPaise)}</b>
-                  </p>
-                )}
-                <p>
-                  {t("Date")}: {d.date}
-                </p>
-                <p className="mt-2 text-sm text-ink/80">{t("Change hint")}</p>
-                <div className="mt-4 grid grid-cols-2 gap-3">
-                  {reply?.phase === "CONFIRMING" && (
-                    <button
-                      disabled={inputDisabled}
-                      onClick={() => void process("yes")}
-                      className="primary-button"
-                    >
-                      {labels.save}
-                    </button>
-                  )}
-                  <button
-                    disabled={busy}
-                    onClick={() => void process("cancel")}
-                    className="secondary-button"
-                  >
-                    {labels.cancel}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-          {!following && (
-            <button className="new-messages" onClick={() => setFollowing(true)}>
-              {t("New messages")} ↓
-            </button>
-          )}
-          {error && (
-            <p role="alert" className="error-note">
-              {error}
-            </p>
-          )}
-          {fallback !== null && stage === "idle" && (
-            <button className="text-link" onClick={() => setConsent(fallback)}>
-              {t("Try browser voice")}
-            </button>
-          )}
-          {live && (
-            <p className="live-status" role="status">
-              {t("Live voice active")}
-            </p>
-          )}
-          {p.mode === "practice" && (
-            <div className="practice-tools">
-              <button className="text-link" onClick={() => p.setMode("real")}>
-                {t("Exit practice")}
-              </button>
-              {PRACTICE.map((x, i) => (
-                <button
-                  key={x.id}
-                  className="period-chip"
-                  disabled={inputDisabled}
-                  onClick={() => void process(x.text)}
-                >
-                  {t(
-                    (
-                      [
-                        "Practice work",
-                        "Practice payment",
-                        "Practice balance",
-                        "Practice statement",
-                      ] as const
-                    )[i],
-                  )}
-                </button>
-              ))}
-            </div>
-          )}
-          <form
-            className="chat-composer"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (typed.trim() && !inputDisabled) {
-                void process(typed.trim());
-                setTyped("");
-              }
-            }}
-          >
-            <button
-              type="button"
-              className={`mic-action ${captureActive || speaking || live ? "recording" : ""}`}
-              disabled={busy && !speaking}
-              aria-label={live ? t("End voice conversation") : status}
-              aria-pressed={captureActive || speaking || live}
-              onClick={() => {
-                if (live) stopLive();
-                else if (stage === "transcribing" || stage === "permission")
-                  cancelCapture();
-                else if (speaking) stopSpeech();
-                else if (p.livekit && stage === "idle") setLiveConsent(true);
-                else void listen();
+            <div
+              ref={chatRef}
+              className="conversation-log"
+              hidden={!expanded}
+              role="log"
+              aria-label={t("Your conversation")}
+              aria-live="polite"
+              aria-relevant="additions"
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                setFollowing(
+                  el.scrollHeight - el.scrollTop - el.clientHeight < 70,
+                );
               }}
             >
-              {captureActive || speaking || live ? (
+              {!p.messages.length && (
+                <div className="conversation-welcome">
+                  <span className="welcome-symbol" aria-hidden="true">
+                    s
+                  </span>
+                  <h3>{t("Speak naturally")}</h3>
+                  <p>{t("Tell Sakshi about your work or a payment.")}</p>
+                  <p className="example-entry">“{labels.hint}”</p>
+                </div>
+              )}
+              {p.messages.map((message) => (
+                <div key={message.id} className={`chat-line ${message.role}`}>
+                  <span className="chat-author">
+                    {message.role === "user" ? t("You") : "Sakshi"}
+                  </span>
+                  <p>{message.text}</p>
+                </div>
+              ))}
+              {busy && (
+                <div className="chat-line assistant">
+                  <span className="chat-author">Sakshi</span>
+                  <p className="thinking-dots" aria-label={t("Waiting")}>
+                    <i />
+                    <i />
+                    <i />
+                  </p>
+                </div>
+              )}
+              {reply?.queryResult && reply.queryResult.rows.length > 1 && (
+                <div className="query-breakdown">
+                  {reply.queryResult.rows.map((row) => (
+                    <div key={row.employerId}>
+                      <span>{row.name}</span>
+                      <strong>{formatINR(row.valuePaise)}</strong>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {d && (
+                <div className="review-card mt-4 rounded-2xl border-2 border-brand-700 bg-white p-4">
+                  <p className="text-sm font-semibold text-brand-700">
+                    {t("Not saved")}
+                  </p>
+                  <h2 className="text-xl font-bold">
+                    {d.employerName ?? t("Employer")}
+                  </h2>
+                  {d.earnedPaise !== undefined && (
+                    <p>
+                      {t("Earned")}: <b>{formatINR(d.earnedPaise)}</b>{" "}
+                      {d.work ? workLabel(lang, d.work) : ""}
+                    </p>
+                  )}
+                  {d.paidPaise !== undefined && (
+                    <p>
+                      {t("Received")}: <b>{formatINR(d.paidPaise)}</b>
+                    </p>
+                  )}
+                  <p>
+                    {t("Date")}: {d.date}
+                  </p>
+                  <p className="mt-2 text-sm text-ink/80">{t("Change hint")}</p>
+                  <div className="mt-4 grid grid-cols-2 gap-3">
+                    {reply?.phase === "CONFIRMING" && (
+                      <button
+                        disabled={inputDisabled}
+                        onClick={() => void process("yes")}
+                        className="primary-button"
+                      >
+                        {labels.save}
+                      </button>
+                    )}
+                    <button
+                      disabled={busy}
+                      onClick={() => void process("cancel")}
+                      className="secondary-button"
+                    >
+                      {labels.cancel}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+            {expanded && !following && (
+              <button
+                className="new-messages"
+                onClick={() => setFollowing(true)}
+              >
+                {t("New messages")} ↓
+              </button>
+            )}
+            {error && (
+              <p role="alert" className="error-note">
+                {error}
+              </p>
+            )}
+            {fallback !== null && stage === "idle" && (
+              <button
+                className="text-link"
+                onClick={() => setConsent(fallback)}
+              >
+                {t("Try browser voice")}
+              </button>
+            )}
+            {live && (
+              <p className="live-status" role="status">
+                {t("Live voice active")}
+              </p>
+            )}
+            {p.mode === "practice" && (
+              <div className="practice-tools">
+                <button className="text-link" onClick={() => p.setMode("real")}>
+                  {t("Exit practice")}
+                </button>
+                {PRACTICE.map((x, i) => (
+                  <button
+                    key={x.id}
+                    className="period-chip"
+                    disabled={inputDisabled}
+                    onClick={() => void process(x.text)}
+                  >
+                    {t(
+                      (
+                        [
+                          "Practice work",
+                          "Practice payment",
+                          "Practice balance",
+                          "Practice statement",
+                        ] as const
+                      )[i],
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+            <form
+              className="chat-composer"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (typed.trim() && !inputDisabled) {
+                  void process(typed.trim());
+                  setTyped("");
+                }
+              }}
+            >
+              <button
+                type="button"
+                className={`mic-action ${captureActive || speaking || live ? "recording" : ""}`}
+                disabled={busy && !speaking}
+                aria-label={live ? t("End voice conversation") : status}
+                aria-pressed={captureActive || speaking || live}
+                onClick={() => {
+                  if (live) stopLive();
+                  else if (stage === "transcribing" || stage === "permission")
+                    cancelCapture();
+                  else if (speaking) stopSpeech();
+                  else if (p.livekit && stage === "idle") setLiveConsent(true);
+                  else void listen();
+                }}
+              >
+                {captureActive || speaking || live ? (
+                  <svg
+                    aria-hidden="true"
+                    width="20"
+                    height="20"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                  >
+                    <rect x="6" y="6" width="12" height="12" rx="2" />
+                  </svg>
+                ) : (
+                  <svg
+                    aria-hidden="true"
+                    width="21"
+                    height="21"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                  >
+                    <rect x="9" y="2" width="6" height="12" rx="3" />
+                    <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
+                  </svg>
+                )}
+              </button>
+              <label className="sr-only" htmlFor="typed-command">
+                {t("Type command")}
+              </label>
+              <input
+                id="typed-command"
+                disabled={inputDisabled}
+                value={typed}
+                maxLength={1000}
+                onChange={(e) => setTyped(e.target.value)}
+                placeholder={labels.type}
+                autoComplete="off"
+              />
+              <button
+                className="send-action"
+                disabled={inputDisabled || !typed.trim()}
+                aria-label={labels.send}
+              >
                 <svg
                   aria-hidden="true"
                   width="20"
                   height="20"
                   viewBox="0 0 24 24"
-                  fill="currentColor"
-                >
-                  <rect x="6" y="6" width="12" height="12" rx="2" />
-                </svg>
-              ) : (
-                <svg
-                  aria-hidden="true"
-                  width="21"
-                  height="21"
-                  viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
                   strokeWidth="1.7"
                 >
-                  <rect x="9" y="2" width="6" height="12" rx="3" />
-                  <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
+                  <path d="m4 12 16-8-5 16-3-6-8-2ZM12 14l8-10" />
                 </svg>
-              )}
-            </button>
-            <label className="sr-only" htmlFor="typed-command">
-              {t("Type command")}
-            </label>
-            <input
-              id="typed-command"
-              disabled={inputDisabled}
-              value={typed}
-              maxLength={1000}
-              onChange={(e) => setTyped(e.target.value)}
-              placeholder={labels.type}
-              autoComplete="off"
-            />
-            <button
-              className="send-action"
-              disabled={inputDisabled || !typed.trim()}
-              aria-label={labels.send}
+              </button>
+            </form>
+            <div
+              ref={meterRef}
+              hidden={!meterVisible}
+              className="voice-meter"
+              aria-hidden="true"
             >
-              <svg
-                aria-hidden="true"
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.7"
-              >
-                <path d="m4 12 16-8-5 16-3-6-8-2ZM12 14l8-10" />
-              </svg>
-            </button>
-          </form>
-          <div
-            ref={meterRef}
-            hidden={!meterVisible}
-            className="voice-meter"
-            aria-hidden="true"
-          >
-            {[0.45, 0.8, 1, 0.8, 0.45].map((scale, i) => (
-              <span
-                key={i}
-                style={{
-                  transform: `scaleY(calc(.2 + var(--voice-level, 0) * ${scale}))`,
-                }}
-              />
-            ))}
+              {[0.45, 0.8, 1, 0.8, 0.45].map((scale, i) => (
+                <span
+                  key={i}
+                  style={{
+                    transform: `scaleY(calc(.2 + var(--voice-level, 0) * ${scale}))`,
+                  }}
+                />
+              ))}
+            </div>
           </div>
+          <section className="recent-updates">
+            <div className="section-label">
+              <h2>{t("Recent updates")}</h2>
+              <button className="text-link" onClick={() => p.setTab("ledger")}>
+                {t("View ledger")} →
+              </button>
+            </div>
+            {!recent.length && <p className="empty-state">{t("No entries")}</p>}
+            <ul>
+              {recent.map((row) => (
+                <li key={row.id}>
+                  <span
+                    className={`update-symbol ${row.type === "PAYMENT_RECEIVED" ? "payment" : ""}`}
+                    aria-hidden="true"
+                  >
+                    {row.type === "PAYMENT_RECEIVED" ? "↓" : "+"}
+                  </span>
+                  <div>
+                    <strong>
+                      {employers.find((e) => e.id === row.employerId)?.name ??
+                        "—"}
+                    </strong>
+                    <small>
+                      {row.effectiveDate} ·{" "}
+                      {t(
+                        row.type === "PAYMENT_RECEIVED"
+                          ? "Payment received"
+                          : row.type === "REVERSAL"
+                            ? "Reversal"
+                            : "Work recorded",
+                      )}
+                    </small>
+                  </div>
+                  <b>{formatINR(row.amountPaise)}</b>
+                </li>
+              ))}
+            </ul>
+          </section>
         </>
       )}
       {p.settings && (

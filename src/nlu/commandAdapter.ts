@@ -10,6 +10,15 @@ export function commandToParsed(
 ): Parsed {
   const command = validateCommand(value);
   if (command.date && command.date > ctx.today) throw new Error("Future date");
+  if (
+    (command.from && command.from > ctx.today) ||
+    (command.to && command.to > ctx.today)
+  )
+    throw new Error("Future query range");
+  if (
+    command.employerIds?.some((id) => !ctx.employers.some((e) => e.id === id))
+  )
+    throw new Error("Unknown employer id");
   const employer = command.employerId
     ? ctx.employers.find((e) => e.id === command.employerId)
     : undefined;
@@ -33,6 +42,16 @@ export function commandToParsed(
     date: command.date,
     work: command.work,
     week: command.week,
+    query:
+      command.operation === "query_balance" ||
+      command.operation === "generate_statement"
+        ? {
+            metric: command.metric ?? "balance",
+            from: command.from,
+            to: command.to ?? command.date,
+            employerIds: command.employerIds,
+          }
+        : undefined,
     ambiguousDate: command.uncertainty === "date",
     extraAmounts: command.uncertainty === "ambiguous",
   };

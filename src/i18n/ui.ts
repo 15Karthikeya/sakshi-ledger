@@ -2,6 +2,25 @@ import type { Lang } from "../domain/types";
 
 // Visible controls and recovery messages share the same language as spoken replies.
 const text = {
+  "Query date clarification": [
+    "ఏ తేదీల లెక్కలు కావాలి? గత ఐదు రోజులు, గత నెల లేదా మొదటి, చివరి తేదీలు చెప్పండి.",
+    "कौन सी तारीखों का हिसाब चाहिए? पिछले पाँच दिन, पिछला महीना या शुरू और अंत की तारीख बताएँ।",
+  ],
+
+  "Total earned": ["మొత్తం సంపాదన", "कुल कमाई"],
+  "Recent updates": ["ఇటీవలి లావాదేవీలు", "हाल के लेन-देन"],
+  "Expand voice": ["వాయిస్ విస్తరించండి", "वॉइस खोलें"],
+  "Collapse voice": ["వాయిస్ కుదించండి", "वॉइस समेटें"],
+  Apply: ["వర్తింపజేయండి", "लागू करें"],
+  "Transaction details": ["లావాదేవీ వివరాలు", "लेन-देन का विवरण"],
+  "Close details": ["వివరాలు మూసివేయండి", "विवरण बंद करें"],
+  "1 week": ["1 వారం", "1 सप्ताह"],
+  "2 weeks": ["2 వారాలు", "2 सप्ताह"],
+  "3 weeks": ["3 వారాలు", "3 सप्ताह"],
+  "1 month": ["1 నెల", "1 महीना"],
+  "2 months": ["2 నెలలు", "2 महीने"],
+  "1 year": ["1 సంవత్సరం", "1 साल"],
+
   "More options": ["మరిన్ని ఎంపికలు", "और विकल्प"],
   "Include each transaction": ["ప్రతి లావాదేవీ చేర్చండి", "हर लेन-देन शामिल करें"],
   "Show my name": ["నా పేరు చూపించండి", "मेरा नाम दिखाएँ"],
@@ -274,6 +293,9 @@ const text = {
 } as const;
 export type UIKey = keyof typeof text;
 const english: Partial<Record<UIKey, string>> = {
+  "Query date clarification":
+    "Which dates should I check? Say last five days, last month, or a start and end date.",
+
   "Reply voice privacy":
     "Replies, including names and amounts, may be sent to a voice service to read aloud.",
   "Word help privacy":

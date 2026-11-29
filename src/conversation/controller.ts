@@ -1,3 +1,5 @@
+import { queryLedger } from "../domain/queries";
+import type { LedgerQuery } from "../nlu/queries";
 import { ui } from "../i18n/ui";
 import { formatINR } from "../domain/money";
 import { norm } from "../nlu/text";
@@ -77,7 +79,12 @@ export interface Reply {
   draft?: DraftView;
   saved?: Transaction[];
   alreadySaved?: boolean;
-  navigate?: { screen: "statement"; employerId?: string };
+  navigate?: {
+    screen: "statement";
+    employerId?: string;
+    period?: { from?: string; to?: string };
+  };
+  queryResult?: ReturnType<typeof queryLedger>;
   balances?: {
     employerId: string;
     name: string;
@@ -101,6 +108,7 @@ export class ConversationController {
   private pending: Pending | null = null;
   private busy = false;
   private lastSay = "";
+  private lastQuery?: LedgerQuery;
   private confirmationOfferedAt = 0;
   private time() {
     return (this.d.now?.() ?? new Date()).getTime();
@@ -195,6 +203,7 @@ export class ConversationController {
       const employers = await this.d.ledger.employers();
       const parsed = await this.d.resolver.resolve(text, {
         employers,
+        query: this.lastQuery,
         today: this.today(),
         hasDraft: this.hasDraft(),
         lang: this.d.getLang(),
@@ -223,6 +232,16 @@ export class ConversationController {
       ) {
         const r = await this.answerQuery(parsed, employers);
         if (this.hasDraft()) {
+          // A yes to a new clarification must not approve an older financial draft.
+          if (
+            !this.pending &&
+            (parsed.ambiguousDate ||
+              parsed.employer.status === "unknown" ||
+              (parsed.employer.status === "ambiguous" &&
+                !parsed.query?.employerIds?.length))
+          ) {
+            this.pending = { type: "WHAT_CHANGE" };
+          }
           this.phase = this.pending ? "CLARIFYING" : "CONFIRMING";
           return this.reply(r.say, { ...r, phase: this.phase });
         }
@@ -253,6 +272,7 @@ export class ConversationController {
     switch (p.intent) {
       case "LOG_WORK":
       case "LOG_PAYMENT":
+        this.lastQuery = undefined;
         return this.startDraft(p);
       case "CLARIFY":
         if (p.negatedPayment) {
@@ -658,7 +678,12 @@ export class ConversationController {
     const m = this.m();
     const txs = await this.d.ledger.transactions();
     this.phase = "REVIEWING";
-    if (p.ambiguousDate) return this.reply(this.askDate());
+    if (p.ambiguousDate)
+      return this.reply(
+        p.query
+          ? ui(this.d.getLang())("Query date clarification")
+          : this.askDate(),
+      );
     if (p.intent === "GENERATE_STATEMENT") {
       const e =
         p.employer.status === "match"
@@ -669,13 +694,48 @@ export class ConversationController {
       if (p.employer.status === "ambiguous")
         return this.reply(m.askPick(p.employer.candidates.map(displayName)));
       if (p.employer.status === "unknown") return this.reply(m.askEmployer());
-      return this.reply(e ? m.statementReady(e.name) : m.askEmployer(), {
-        navigate: { screen: "statement", employerId: e?.id },
+      return this.reply(
+        m.statementReady(e?.name ?? ui(this.d.getLang())("All employers")),
+        {
+          navigate: {
+            screen: "statement",
+            employerId: e?.id,
+            period: { from: p.query?.from, to: p.query?.to },
+          },
+        },
+      );
+    }
+    if (p.employer.status === "ambiguous" && !p.query?.employerIds?.length)
+      return this.reply(m.askPick(p.employer.candidates.map(displayName)));
+    if (p.employer.status === "unknown" && !p.query?.employerIds?.length)
+      return this.reply(m.askEmployer());
+    if (p.query) {
+      const ids =
+        p.query.employerIds ??
+        (p.employer.status === "match" ? [p.employer.employer.id] : undefined);
+      const query = { ...p.query, employerIds: ids };
+      const result = queryLedger(
+        txs,
+        employers,
+        query,
+        this.today(),
+        this.d.getLang(),
+      );
+      this.lastQuery = query;
+      return this.reply(result.say, {
+        queryResult: result,
+        balances: result.rows.map((row) => ({
+          employerId: row.employerId,
+          name: row.name,
+          balancePaise: summarize(txs, {
+            employerId: row.employerId,
+            to: result.to,
+          }).balancePaise,
+          kind: summarize(txs, { employerId: row.employerId, to: result.to })
+            .kind,
+        })),
       });
     }
-    if (p.employer.status === "ambiguous")
-      return this.reply(m.askPick(p.employer.candidates.map(displayName)));
-    if (p.employer.status === "unknown") return this.reply(m.askEmployer());
     if (p.week) {
       const from = addDays(this.today(), -6);
       const byId = indexById(txs);

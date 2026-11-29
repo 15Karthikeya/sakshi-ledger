@@ -3,9 +3,9 @@ export default {
   theme: {
     extend: {
       colors: {
-        paper: "#F6F7F8",
-        ink: "#252A31",
-        brand: { 700: "#286454", 800: "#1B5042", 100: "#E8F2ED" },
+        paper: "#111716",
+        ink: "#EDF2EF",
+        brand: { 700: "#83D8B1", 800: "#1B5042", 100: "#233D32" },
         amber: { 700: "#9A5B00" },
       },
       fontFamily: {

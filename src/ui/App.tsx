@@ -61,6 +61,10 @@ export default function App() {
     txs: Transaction[];
   }>();
   const [storageError, setStorageError] = useState(false);
+  const [statementPeriod, setStatementPeriod] = useState<{
+    from?: string;
+    to?: string;
+  }>();
   const [statementFor, setStatementFor] = useState<string | undefined>();
   const langRef = useRef(lang);
   langRef.current = lang;
@@ -302,7 +306,10 @@ export default function App() {
                 mode={mode}
                 setMode={setMode}
                 setTab={setTab}
-                setStatementFor={setStatementFor}
+                setStatementFor={(id, period) => {
+                  setStatementFor(id);
+                  setStatementPeriod(period);
+                }}
                 sarvam={sarvam}
                 llm={llm}
                 livekit={livekit}
@@ -314,7 +321,11 @@ export default function App() {
             )}
             {tab === "ledger" && <Ledger {...shared} />}
             {tab === "statement" && (
-              <Statement {...shared} initialEmployer={statementFor} />
+              <Statement
+                {...shared}
+                initialEmployer={statementFor}
+                initialPeriod={statementPeriod}
+              />
             )}
           </>
         )}

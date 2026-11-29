@@ -1,5 +1,19 @@
 # Release audit
 
+## Sketch implementation and date-aware queries — 29 November 2026
+
+This section supersedes earlier screen-layout and query-scope notes below.
+
+- Implemented the supplied Home, employer-history and statement sketches with a graphite/green theme, compact totals, white voice waveform, expandable conversation and recent updates. Home scrolls as a page; conversation has its own bounded window and follows new replies.
+- Employer selection and Apply-based dates are visible above the overview and selected history. Transactions open in a full-screen detail dialog. Statements use shortcut periods, editable dates, a scrollable preview and export actions below it.
+- Read questions use a shared typed metric/employer/date query. Saved ledger records compute exact amounts locally. Supported local English/Telugu/Hindi date grammar includes last N days/weeks/months, previous calendar months and explicit ISO ranges; ambiguous dates/names ask for clarification. Optional model tool proposals use the same validation and arithmetic.
+- Closing balances carry prior debt; received/earned totals use the requested interval. All-employer debts do not offset unrelated advances. A read clarification invalidates a previous save confirmation.
+- Final production build passed. All 161 unit tests across 11 suites passed. All 24 Chrome browser scenarios passed against the production preview, including 320/1440 layouts, voice expansion, query follow-ups, full-screen details, partial payments, offline persistence and PDF generation.
+- Rendered Telugu and all-employer PDFs were checked: white print output, readable script, A4 margins and separate employer pages. Phone screen captures were inspected.
+- Live paid speech/model services and physical microphone/speaker latency were not measured. The local parser remains bounded grammar; it is not unrestricted Siri-style understanding. The optional LiveKit bundle remains dynamically loaded and triggers Vite's size advisory.
+
+
+
 ## Conversation interface redesign
 
 - Home is a bounded, 60-message conversation view with user/assistant alignment,

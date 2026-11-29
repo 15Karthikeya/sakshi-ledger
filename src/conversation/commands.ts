@@ -17,10 +17,36 @@ export interface Command {
   date?: string;
   work?: string;
   week?: boolean;
+  metric?: "balance" | "received" | "earned";
+  from?: string;
+  to?: string;
+  employerIds?: string[];
   uncertainty?:
     "employer" | "amount" | "kind" | "date" | "ambiguous" | "unsupported";
 }
 const properties = {
+  metric: {
+    type: "string",
+    enum: ["balance", "received", "earned"],
+    description:
+      "Which actual notebook total to read. Paid/spent/given to the worker means received; money still owed means balance.",
+  },
+  from: {
+    type: "string",
+    description:
+      "Inclusive YYYY-MM-DD start of a read-only query or statement.",
+  },
+  to: {
+    type: "string",
+    description: "Inclusive YYYY-MM-DD end, never later than local today.",
+  },
+  employerIds: {
+    type: "array",
+    items: { type: "string" },
+    maxItems: 100,
+    description:
+      "Exact supplied ids when multiple employers are explicitly requested. Omit for all employers.",
+  },
   employerId: {
     type: "string",
     description: "An exact supplied employer id; never invent an id.",
@@ -98,7 +124,16 @@ export function validateCommand(value: unknown): Command {
     if (key === "operation") continue;
     if (!Object.hasOwn(properties, key))
       throw new Error("Unexpected command field");
-    if (key === "week") {
+    if (key === "employerIds") {
+      if (
+        !Array.isArray(item) ||
+        !item.length ||
+        item.length > 100 ||
+        item.some((id) => typeof id !== "string" || !id || id.length > 100) ||
+        new Set(item).size !== item.length
+      )
+        throw new Error("Invalid employers");
+    } else if (key === "week") {
       if (typeof item !== "boolean") throw new Error("Invalid week");
     } else if (
       typeof item !== "string" ||
@@ -111,6 +146,31 @@ export function validateCommand(value: unknown): Command {
     if (command[key] !== undefined) decimalPaise(command[key] as string);
   if (command.employerId && command.employerName)
     throw new Error("Conflicting employer");
+  if (command.employerIds && (command.employerId || command.employerName))
+    throw new Error("Conflicting employers");
+  if (
+    command.metric &&
+    !properties.metric.enum.includes(command.metric as string)
+  )
+    throw new Error("Invalid metric");
+  for (const key of ["from", "to"])
+    if (command[key]) {
+      const date = command[key] as string;
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        new Date(date + "T12:00:00Z").toISOString().slice(0, 10) !== date
+      )
+        throw new Error("Invalid query date");
+    }
+  if (command.from && command.to && command.from > command.to)
+    throw new Error("Reversed range");
+  if (
+    (command.from || command.to || command.metric || command.employerIds) &&
+    !["query_balance", "generate_statement"].includes(
+      command.operation as string,
+    )
+  )
+    throw new Error("Query fields on a write proposal");
   if (command.amount && (command.earned || command.received))
     throw new Error("Conflicting amounts");
   if (command.date) {

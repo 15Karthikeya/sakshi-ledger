@@ -3,6 +3,7 @@ import type { Employer } from "../domain/types";
 import { resolveEmployer, type EmployerResolution } from "./employers";
 import { unsafeAmount } from "./numbers";
 import { WORDS, hasAny, norm, tokens } from "./text";
+import { queryPeriod, readQuery, type LedgerQuery } from "./queries";
 
 export type Intent =
   | "LOG_WORK"
@@ -17,6 +18,7 @@ export type Intent =
   | "UNKNOWN";
 
 export interface Parsed {
+  query?: LedgerQuery;
   intent: Intent;
   raw: string;
   yes: boolean;
@@ -35,6 +37,7 @@ export interface Parsed {
 }
 
 export interface ParseContext {
+  query?: LedgerQuery;
   employers: Employer[];
   today: string;
   hasDraft: boolean;
@@ -123,11 +126,88 @@ export function parseUtterance(raw: string, ctx: ParseContext): Parsed {
     employer: { status: "none" },
   };
 
+  const read = readQuery(raw, ctx.today, ctx.hasDraft ? undefined : ctx.query);
+  if (
+    read &&
+    !hasAny(t, tk, WORDS.statement) &&
+    (!/\d/.test(read.period.text) ||
+      /how much|what|tell me|show me|ఎంత|कितन|kitna|entha/u.test(t))
+  ) {
+    let resolution = resolveEmployer(t, ctx.employers);
+    if (resolution.status === "none") {
+      const named = t.match(
+        /(?:how much (?:did|has|does)|from)\s+([\p{L}\p{M}]+)(?=\s+(?:pay|paid|give|gave|spend|spent|send|sent|receive|receiv|earn)|[?.!]|$)/u,
+      )?.[1];
+      if (
+        named &&
+        !["i", "me", "all", "everyone", "every", "my", "the"].includes(named)
+      )
+        resolution = resolveEmployer(named, ctx.employers, { bare: true });
+    }
+    const all =
+      /all employers|everyone|every employer|అందరి|అందరు|అందరి దగ్గర|सब|सभी/u.test(
+        t,
+      );
+    const ids = ctx.employers
+      .filter((e) =>
+        [e.name, ...e.aliases].some((name) => {
+          const needle = norm(name);
+          return needle.length > 1 && ` ${t} `.includes(` ${needle} `);
+        }),
+      )
+      .map((e) => e.id);
+    const uniquelyNamed = ctx.employers.filter((e) =>
+      [e.name, ...e.aliases].some((name) => {
+        const needle = norm(name);
+        return (
+          needle.length > 1 &&
+          ` ${t} `.includes(` ${needle} `) &&
+          !ctx.employers.some(
+            (other) =>
+              other.id !== e.id &&
+              [other.name, ...other.aliases].some(
+                (alias) => norm(alias) === needle,
+              ),
+          )
+        );
+      }),
+    );
+    return {
+      ...base,
+      intent: "QUERY_BALANCE",
+      week: hasAny(t, tk, WORDS.week),
+      query: {
+        ...read.query,
+        employerIds: all
+          ? undefined
+          : ids.length > 1 &&
+              uniquelyNamed.length > 1 &&
+              /\band\b|और|మరియు|,/u.test(t)
+            ? ids
+            : ids.length === 0 &&
+                read.period.recognized &&
+                !/how much|what|ఎంత|कितन|kitna|entha/u.test(t)
+              ? ctx.query?.employerIds
+              : undefined,
+      },
+      ambiguousDate: read.period.ambiguous,
+      employer: all ? { status: "none" } : resolution,
+    };
+  }
+
   if (hasAny(t, tk, WORDS.statement))
     return {
       ...base,
       intent: "GENERATE_STATEMENT",
-      employer: resolveEmployer(t, ctx.employers),
+      query: {
+        metric: "balance",
+        from: queryPeriod(t, ctx.today).from,
+        to: queryPeriod(t, ctx.today).to,
+      },
+      ambiguousDate: queryPeriod(t, ctx.today).ambiguous,
+      employer: /all employers|అందరి|सभी/u.test(t)
+        ? { status: "none" }
+        : resolveEmployer(t, ctx.employers),
     };
   if (hasAny(t, tk, WORDS.cancel)) return { ...base, intent: "CANCEL" };
   if (hasAny(t, tk, WORDS.repeat)) return { ...base, intent: "REPEAT" };

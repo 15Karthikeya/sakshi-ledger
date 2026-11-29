@@ -199,3 +199,36 @@ uv run --directory voice-worker python -m unittest discover -s . -v
 Live paid-provider audio, pronunciation, network interruption and device latency
 still require actual credentials and microphones. Offline SDK tests and mocked
 browser speech do not establish those results.
+
+
+### Sketch-based screens and voice queries
+
+Home has three lifetime totals and a bounded voice panel above recent transactions.
+The chevron expands/collapses the conversation; capture, playback and new turns open
+it automatically. A collapsed panel keeps the latest reply visible. The page itself
+scrolls, while the conversation keeps a separate bounded window. Reduced-motion
+preferences disable the wave and message movement.
+
+Employer history has an employer selector, staged date controls and a full-screen
+transaction view. Statements offer all time, 1/2/3 weeks, 1/2 months and 1 year,
+plus editable dates and Apply. PDF/share actions sit after the scrollable preview.
+
+Voice and typed questions share the same read path. Examples:
+- “How much has Sharma paid me in the last five days?”
+- “One month ago” as a follow-up to that employer/payment query.
+- “How much total do all employers owe me?”
+- “How much have Sharma and Anjali received in the last six days?”
+
+Last N days includes today. N months ago means the entire past calendar month;
+last N months uses a rolling calendar-month interval. Answers state their dates.
+Payments/earnings use the selected interval. Outstanding balance is the closing
+balance at the end date, carrying earlier debt forward; it does not claim to
+allocate a payment to a particular month's work. Advances do not cancel money
+owed by another employer in an all-employer total.
+
+The optional model proposes metric, employer IDs and inclusive dates. The same
+local ledger computes every amount; no transaction history is sent to the model.
+Only the previous structured query is included for follow-ups. Without a model,
+the bounded English/Telugu/Hindi grammar supports these date/count queries and
+asks for clarification on unsupported or ambiguous time expressions. It is not
+an unrestricted conversational language model.

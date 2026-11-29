@@ -691,6 +691,7 @@ test("employer overview opens a separate timeline with partial payments and runn
   for (const amount of [500, 200, 100]) {
     await command(page, `Sharma received ${amount}`);
     await page.getByRole("button", { name: "Yes, save", exact: true }).click();
+    await expect(page.getByLabel("Type your entry")).toBeEnabled();
     if (await page.locator(".review-card").count()) {
       await command(page, "another");
       await page
@@ -703,7 +704,7 @@ test("employer overview opens a separate timeline with partial payments and runn
     );
   }
   await expect(page.locator(".balance-display")).toHaveText("₹200");
-  await expect(page.locator(".conversation-totals > div").last()).toContainText(
+  await expect(page.locator(".conversation-totals > div").nth(1)).toContainText(
     "₹800",
   );
   await command(page, "Anjali earned 700");
@@ -711,7 +712,7 @@ test("employer overview opens a separate timeline with partial payments and runn
   await command(page, "yes");
   await page.getByRole("button", { name: "Ledger", exact: true }).click();
   await expect(page.locator(".ledger-card")).toHaveCount(2);
-  await expect(page.locator("input[type=date]")).toHaveCount(0);
+  await expect(page.locator("input[type=date]")).toHaveCount(2);
   await expect(
     page.locator(".ledger-card").filter({ hasText: "Sharma" }),
   ).toContainText("₹200");
@@ -734,7 +735,6 @@ test("employer overview opens a separate timeline with partial payments and runn
     path: "test-results/employer-timeline.png",
     fullPage: true,
   });
-  await page.getByLabel("Show records for").selectOption("custom");
   await page.getByLabel("From", { exact: true }).fill("2026-11-30");
   await expect(page.getByRole("alert")).toBeVisible();
   await page
@@ -790,16 +790,137 @@ test("conversation keeps recent context visible while totals and input stay fixe
   expect(
     await page.locator(".conversation-log").evaluate((el) => el.scrollTop),
   ).toBeGreaterThan(0);
-  expect(await page.locator("main").evaluate((el) => el.scrollTop)).toBe(0);
+  await page.locator("main").evaluate((el) => (el.scrollTop = 0));
   await page.setViewportSize({ width: 320, height: 568 });
   await expect(page.getByLabel("Type your entry")).toBeInViewport();
   await expect(page.locator(".conversation-totals")).toBeInViewport();
   await page.getByRole("button", { name: "Ledger", exact: true }).click();
   await page.getByRole("button", { name: "Speak", exact: true }).click();
   await expect(page.locator(".chat-line")).toHaveCount(60);
+  await page.getByRole("button", { name: "Expand voice", exact: true }).click();
   await expect(page.locator(".chat-line.assistant").last()).toBeInViewport();
   await page.screenshot({
     path: "test-results/conversation-small.png",
     fullPage: true,
   });
+});
+
+test("sketch voice panel keeps captions when collapsed and expands for a new turn", async ({
+  page,
+}) => {
+  await english(page);
+  await expect(
+    page.getByRole("button", { name: "Expand voice", exact: true }),
+  ).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".voice-caption")).toBeVisible();
+  await page.getByRole("button", { name: "Expand voice", exact: true }).click();
+  await expect(page.getByRole("log")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Collapse voice", exact: true })
+    .click();
+  await expect(page.getByRole("log")).toBeHidden();
+  await command(page, "How much do all employers owe me?");
+  await expect(
+    page.getByRole("button", { name: "Collapse voice", exact: true }),
+  ).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".recent-updates")).toBeVisible();
+  await expect(page.locator(".conversation-totals > div")).toHaveCount(3);
+});
+
+test("sketch history opens full-screen transaction details and export choices apply explicitly", async ({
+  page,
+}) => {
+  await english(page);
+  await addWork(page);
+  await page.getByRole("button", { name: "Ledger", exact: true }).click();
+  await page.locator(".ledger-card button").click();
+  await expect(page.getByLabel("Employer", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("From", { exact: true })).toBeVisible();
+  const transaction = page
+    .getByRole("button", { name: /Transaction details:/ })
+    .first();
+  await transaction.click();
+  const dialog = page.getByRole("dialog", {
+    name: "Transaction details",
+    exact: true,
+  });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("₹550");
+  const box = await dialog.boundingBox();
+  expect(box!.width).toBe(390);
+  expect(box!.height).toBe(844);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(transaction).toBeFocused();
+  await page.getByRole("button", { name: "Statement", exact: true }).click();
+  for (const name of [
+    "All time",
+    "1 week",
+    "2 weeks",
+    "3 weeks",
+    "1 month",
+    "2 months",
+    "1 year",
+  ])
+    await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+  const old = await page.locator("#statement-print").innerText();
+  await page.getByRole("button", { name: "1 month", exact: true }).click();
+  await expect
+    .poll(() => page.locator("#statement-print").innerText())
+    .toBe(old);
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect
+    .poll(() => page.locator("#statement-print").innerText())
+    .not.toBe(old);
+  await expect(
+    page.getByRole("button", { name: "Save PDF", exact: true }),
+  ).toBeVisible();
+});
+
+test("date-scoped voice understanding reads payments and carries a follow-up employer", async ({
+  page,
+}) => {
+  await english(page);
+  await addWork(page);
+  await command(page, "Sharma received 200");
+  await page.getByRole("button", { name: "Yes, save", exact: true }).click();
+  await command(page, "How much has Sharma paid me last five days?");
+  await expect(page.locator(".chat-line.assistant").last()).toContainText(
+    "Received: ₹200",
+  );
+  await command(page, "one month ago");
+  await expect(page.locator(".chat-line.assistant").last()).toContainText(
+    "Received: ₹0",
+  );
+  await command(page, "How much total do all employers owe me?");
+  await expect(page.locator(".chat-line.assistant").last()).toContainText(
+    "₹350",
+  );
+  await expect(page.locator(".balance-display")).toHaveText("₹350");
+  await page.screenshot({
+    path: "test-results/sketch-query-phone.png",
+    fullPage: true,
+  });
+});
+
+test("sketch layouts fit phone and desktop widths without horizontal scrolling", async ({
+  page,
+}) => {
+  await english(page);
+  await addWork(page);
+  for (const width of [320, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const tab of ["Speak", "Ledger", "Statement"]) {
+      await page.getByRole("button", { name: tab, exact: true }).click();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+      await page.screenshot({
+        path: `test-results/sketch-${tab}-${width}.png`,
+        fullPage: true,
+      });
+    }
+  }
 });

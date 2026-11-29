@@ -23,7 +23,11 @@ export default function Statement({
   kit,
   workerName,
   initialEmployer,
-}: Shared & { initialEmployer?: string }) {
+  initialPeriod,
+}: Shared & {
+  initialEmployer?: string;
+  initialPeriod?: { from?: string; to?: string };
+}) {
   const t = ui(lang),
     today = isoDate(new Date());
   const [empId, setEmpId] = useState(initialEmployer ?? "all");
@@ -41,8 +45,10 @@ export default function Statement({
   const selected = employers.filter((e) => empId === "all" || e.id === empId);
   const earliest =
     selected.map((e) => defaultRange(txs, e.id, today).from).sort()[0] ?? today;
-  const from = range.employerId === empId ? range.from : earliest;
-  const to = range.employerId === empId ? range.to : today;
+  const from =
+    range.employerId === empId ? range.from : (initialPeriod?.from ?? earliest);
+  const to =
+    range.employerId === empId ? range.to : (initialPeriod?.to ?? today);
   const valid = validDate(from) && validDate(to) && from <= to && to <= today;
   const statements = useMemo(
     () =>
@@ -128,40 +134,6 @@ export default function Statement({
                 {t("Show my name")}
               </label>
             </details>
-            <div className="export-actions">
-              <button
-                className="primary-button"
-                disabled={!valid}
-                onClick={() => window.print()}
-              >
-                <svg
-                  aria-hidden="true"
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                >
-                  <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" />
-                </svg>
-                {t("Save PDF")}
-              </button>
-              <button
-                className="secondary-button"
-                disabled={!valid}
-                onClick={() => {
-                  const tab = window.open(whatsappUrl(exportText), "_blank");
-                  if (tab) {
-                    tab.opener = null;
-                    setShareError(false);
-                  } else setShareError(true);
-                }}
-              >
-                {t("Share on WhatsApp")}
-              </button>
-            </div>
-            <p className="export-hint">{t("Print help")}</p>
           </div>
           {shareError && (
             <p role="alert" className="error-note no-print">
@@ -320,6 +292,43 @@ export default function Statement({
                 </article>
               </div>
             ))}
+          </div>
+          <div className="statement-download-bar no-print">
+            {" "}
+            <div className="export-actions">
+              <button
+                className="primary-button"
+                disabled={!valid}
+                onClick={() => window.print()}
+              >
+                <svg
+                  aria-hidden="true"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                >
+                  <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" />
+                </svg>
+                {t("Save PDF")}
+              </button>
+              <button
+                className="secondary-button"
+                disabled={!valid}
+                onClick={() => {
+                  const tab = window.open(whatsappUrl(exportText), "_blank");
+                  if (tab) {
+                    tab.opener = null;
+                    setShareError(false);
+                  } else setShareError(true);
+                }}
+              >
+                {t("Share on WhatsApp")}
+              </button>
+            </div>
+            <p className="export-hint">{t("Print help")}</p>
           </div>
         </>
       )}
