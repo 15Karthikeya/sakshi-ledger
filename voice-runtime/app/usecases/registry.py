@@ -26,11 +26,11 @@ Set newTask=true only for an explicitly distinct intention while a draft is unfi
 Omitted revise fields stay unchanged; use clear to remove a mistakenly recognized
 payment/earning before changing its type. resume_entry selects an earlier task.
 Do not ask to approve a newly named employer separately: include it in the final review.
-When preparing or revising, set reviewWhenReady=true to combine draft preparation and
-review without an extra round trip. Use review_entry for an existing ready draft.
-Read the localized financial review text exactly once, including employer, amount,
-date and correction/reversal details. Only a presented, valid review can be authorized.
-Speak its concise financial review and ask permission once. No per-field confirmations.
+Complete preparation and revision proposals already return the final review in the
+same call. Use review_entry only to refresh an expired or superseded review.
+The native runtime presents the device's localized financial review once after a
+successful review tool; do not repeat or paraphrase that review in another response.
+Only a presented, valid review can be authorized. No per-field confirmations.
 Review results may contain existing records: ask whether this is another transaction
 or a correction, then set duplicateDecision and exact recordId when replacing.
 Use inspect_history for exact original record IDs before corrections/reversals.

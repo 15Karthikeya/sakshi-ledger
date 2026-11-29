@@ -102,12 +102,12 @@ export default function Speak(p: Props) {
   const [sending, setSending] = useState(false);
   const [offlineMode, setOfflineMode] = useState(false);
   const reply = onlineUsed && !offlineMode ? notebook.currentReply() ?? null : localReply;
-  const recovery = notebook.recovery();
-  const recoveryVisible = onlineUsed && !offlineMode && recovery && (!live || ["interrupted", "failed", "uncertain"].includes(recovery.status));
+  const recovery = onlineUsed && !offlineMode ? notebook.recoveryAction(live) : undefined;
   const activeScreen = useRef(p.active && !p.settings);
   activeScreen.current = p.active && !p.settings;
   const reviewCard = useRef<HTMLDivElement>(null);
   const pendingText = useRef<{ id: string; text: string }>();
+  const financialAction = useRef(false);
   const liveStart = useRef<Promise<void> | null>(null);
   const [liveConsent, setLiveConsent] = useState(false);
   const [liveReady, setLiveReady] = useState(false);
@@ -131,7 +131,7 @@ export default function Speak(p: Props) {
     const seen = new Set<Element>();
     const observer = new IntersectionObserver(entries => {
       entries.forEach(entry => { if (entry.isIntersecting && entry.intersectionRatio >= 0.99) seen.add(entry.target); });
-      if (facts.length && facts.every(fact => seen.has(fact))) notebook.presentReview(reply.review!.id);
+      if (document.visibilityState === "visible" && facts.length && facts.every(fact => seen.has(fact))) notebook.presentReview(reply.review!.id, reply.review!.revision);
     }, { root: chatRef.current, threshold: 1 });
     facts.forEach(fact => observer.observe(fact)); return () => observer.disconnect();
   }, [p.active, p.settings, expanded, reply?.review?.id, reply?.review?.status, notebook]);
@@ -191,6 +191,8 @@ export default function Speak(p: Props) {
   useEffect(() => {
     // Practice and real notebooks must not share a pending submission.
     pendingText.current = undefined;
+    financialAction.current = false;
+    setSending(false);
     setTyped("");
     setOfflineMode(false); setOnlineUsed(false);
   }, [session]);
@@ -270,6 +272,7 @@ export default function Speak(p: Props) {
         return true;
       } catch {
         notebook.failedSend(pending.id);
+        if (notebookOwner.current !== notebook) return false;
         setError(t(!p.textReady && !liveSession.current
           ? p.readinessReason === "setup_required" ? "Assistance setup needed" : "Assistance not ready"
           : "Conversation send failed"));
@@ -599,7 +602,7 @@ export default function Speak(p: Props) {
         },
         microphone: (enabled) => { if (!request.signal.aborted) setMicEnabled(enabled); },
         userStarted: () => {
-          if (!request.signal.aborted) openNewTurn();
+          if (!request.signal.aborted) { notebook.beginInput(); openNewTurn(); }
         },
         ended: () => {
           linkedNotebook.close();
@@ -728,20 +731,38 @@ export default function Speak(p: Props) {
   async function draftAction(save: boolean) {
     if (!onlineUsed || offlineMode) { await process(save ? "yes" : "cancel"); return; }
     const draft = reply?.draft;
-    if (!draft?.id) { await process(save ? "yes" : "cancel"); return; }
+    if (!draft?.id || financialAction.current) return;
+    financialAction.current = true;
+    setSending(true);
     // Explicit UI authorization has the same revision/ledger checks as spoken approval.
     try {
-      await liveSession.current?.interrupt();
+      void liveSession.current?.interrupt().catch(() => undefined);
       // Invalidation of in-flight tools must not mint a new review. Saving uses
       // the actual offered review captured before this button was pressed.
       const result = save ? await session.controller.online.confirmFromUI(draft.id, draft.version)
         : await session.controller.online.cancelFromUI(draft.id, draft.version);
+      if (notebookOwner.current !== notebook) return;
       setReply(result); await p.refresh();
       if (result.say) {
-        const message: ChatMessage = { id: crypto.randomUUID(), role: "assistant", text: result.say };
-        p.setMessages(rows => [...rows, message].slice(-60));
+        const order = notebook.turns().find(turn => turn.id === result.turnId)?.order;
+        const message: ChatMessage = { id: `receipt:${draft.id}`, role: "assistant", text: result.say,
+          turnId: result.turnId, order: order === undefined ? undefined : order * 2 + 1 };
+        p.setMessages(rows => [...rows.filter(row => row.id !== message.id), message]
+          .sort((a, b) => (a.order ?? -1) - (b.order ?? -1)).slice(-60));
       }
-    } catch { setError(t("Review again")); await p.refresh(); }
+    } catch { if (notebookOwner.current === notebook) { setError(t("Review again")); await p.refresh(); } }
+    finally { if (notebookOwner.current === notebook) { financialAction.current = false; setSending(false); } }
+  }
+  async function recoverRequest() {
+    if (!recovery || sending) return;
+    if (recovery.kind !== "reconcile") {
+      await process(recovery.request.text, undefined, undefined, false, recovery.request.id);
+      return;
+    }
+    setSending(true);
+    try { await notebook.context(); await p.refresh(); setError(""); }
+    catch { setError(t("Save error")); }
+    finally { setSending(false); }
   }
 
   useEffect(() => {
@@ -757,6 +778,10 @@ export default function Speak(p: Props) {
     [txs],
   );
   const inputDisabled = sending || (busy && !live);
+  const online = onlineUsed && !offlineMode;
+  const draftActions = online ? notebook.actions() : {
+    canSave: reply?.phase === "CONFIRMING", canCancel: reply?.phase === "CONFIRMING", canReview: false, pending: busy,
+  };
   const displayState = error ? "error" : live && engineState === "reconnecting" ? "reconnecting"
     : live && engineState === "interrupted" ? "interrupted" : speaking ? "speaking" : busy ? "thinking"
     : live && !liveReady ? "connecting" : captureActive || micEnabled ? "listening" : "ready";
@@ -905,8 +930,8 @@ export default function Speak(p: Props) {
               {d && (
                 <div ref={reviewCard} data-message-id={`draft:${d.id ?? "offline"}`} className="review-card">
                   <div className="review-heading">
-                    <strong>{t(d.operation === "reversal" ? "Reversal" : d.operation === "correction" ? "Correction" : "Review entry")}</strong>
-                    <StatusBadge tone={d.status === "saved" ? "received" : "pending"}>{t(d.status === "saved" ? "Saved" : d.status === "cancelled" ? "Cancelled" : d.status === "saving" ? "Saving entry" : d.status === "uncertain" ? "Outcome uncertain" : reply?.review?.canSave ? "Awaiting authorization" : d.status === "incomplete" ? "Incomplete entry" : "Review required")}</StatusBadge>
+                    <strong>{t(d.status === "saved" ? "Saved" : d.operation === "reversal" ? "Reversal" : d.operation === "correction" ? "Correction" : "Review entry")}</strong>
+                    <StatusBadge tone={d.status === "saved" ? "received" : "pending"}>{t(d.status === "saved" ? "Saved" : d.status === "saving" ? "Saving entry" : d.status === "uncertain" ? "Outcome uncertain" : draftActions.pending ? "Thinking" : draftActions.canSave ? "Awaiting authorization" : reply?.missing?.length ? "Incomplete entry" : "Review required")}</StatusBadge>
                   </div>
                   <h2 data-review-fact="employer" className="text-xl font-bold">
                     {d.employerName ?? t("Employer")}
@@ -930,13 +955,13 @@ export default function Speak(p: Props) {
                   <p data-review-fact="date">
                     {t("Date")}: {d.date}
                   </p>
-                  <p className="review-hint">{t("Change hint")}</p>
-                  <div className="mt-4 grid grid-cols-2 gap-3">
-                    {onlineUsed && !offlineMode && d.id && (d.status === "incomplete" || reply?.review?.status === "expired") && !reply?.missing?.length && (
+                  {d.status !== "saved" && <p className="review-hint">{t("Change hint")}</p>}
+                  {(d.status === "review" || d.status === "saving" || draftActions.canSave || draftActions.canCancel || draftActions.canReview) && <div className="review-actions mt-4 grid grid-cols-2 gap-3">
+                    {draftActions.canReview && d.id && (
                       <button type="button" className="primary-button" disabled={inputDisabled}
                         onClick={() => void notebook.reviewFromUI(d.id!, d.version).catch(() => setError(t("Review again")))}>{t("Review entry")}</button>
                     )}
-                    {(onlineUsed && !offlineMode ? reply?.review?.canSave : reply?.phase === "CONFIRMING") && (
+                    {draftActions.canSave && (
                       <button
                         disabled={inputDisabled || d.status === "saved" || d.status === "cancelled" || d.status === "saving" || d.status === "uncertain"}
                         onClick={() => void draftAction(true)}
@@ -945,14 +970,14 @@ export default function Speak(p: Props) {
                         {labels.save}
                       </button>
                     )}
-                    <button
+                    {draftActions.canCancel && <button
                       disabled={inputDisabled || d.status === "saved" || d.status === "cancelled" || d.status === "saving" || d.status === "uncertain"}
                       onClick={() => void draftAction(false)}
                       className="secondary-button"
                     >
                       {labels.cancel}
-                    </button>
-                  </div>
+                    </button>}
+                  </div>}
                 </div>
               )}
             </div>
@@ -964,11 +989,11 @@ export default function Speak(p: Props) {
                 {t("New messages")} ↓
               </button>
             )}
-            {recoveryVisible && <div className="request-recovery" role="status">
-              <p>{t(recovery.status === "uncertain" ? "Outcome uncertain" : "Unfinished request")}</p>
-              <p>{recovery.text}</p>
+            {recovery && <div className="request-recovery" role="status">
+              <p>{t(recovery.kind === "reconcile" ? "Outcome uncertain" : "Unfinished request")}</p>
+              <p>{recovery.request.text}</p>
               <button type="button" className="text-link" disabled={sending}
-                onClick={() => void process(recovery.text, undefined, undefined, false, recovery.id)}>{t("Continue request")}</button>
+                onClick={() => void recoverRequest()}>{t(recovery.kind === "reconcile" ? "Check saved entry" : recovery.kind === "retry" ? "Retry" : "Continue request")}</button>
             </div>}
             {error && (
               <p role="alert" className="error-note">
@@ -986,9 +1011,8 @@ export default function Speak(p: Props) {
             <div className="conversation-controls">
               <span className="live-status" role="status">{live ? t(engineState === "reconnecting" ? "Reconnecting" : engineState === "interrupted" ? "Interrupted" : "Conversation connected") : t(offlineMode || !cloudUnderstanding ? "Offline compatibility" : "Ready")}</span>
               {live && speaking && <button type="button" className="text-link" onClick={() => { void liveSession.current?.interrupt().catch(() => setError(t("Live voice failed"))); }}>{t("Stop reply")}</button>}
-              {live && <button type="button" className="text-link" onClick={stopLive}>{t("End voice conversation")}</button>}
-              {error && cloudUnderstanding && !offlineMode && <button type="button" className="text-link" onClick={() => void submitTyped()} disabled={!typed.trim() || sending}>{t("Retry")}</button>}
-              {cloudUnderstanding && <button type="button" className="text-link" onClick={() => { stopLive(); setOfflineMode(!offlineMode); setReply(offlineMode ? session.controller.online.currentReply() ?? null : session.controller.reviewCurrent()); setError(""); }}>{t(offlineMode ? "Use model assistance" : "Use offline compatibility")}</button>}
+              {live && liveReady && <button type="button" className="text-link" onClick={stopLive}>{t("End voice conversation")}</button>}
+              {cloudUnderstanding && (offlineMode || (!live && (!p.textReady || !!error))) && <button type="button" className="text-link" onClick={() => { stopLive(); setOfflineMode(!offlineMode); setReply(offlineMode ? session.controller.online.currentReply() ?? null : session.controller.reviewCurrent()); setError(""); }}>{t(offlineMode ? "Use model assistance" : "Use offline compatibility")}</button>}
             </div>
             {p.mode === "practice" && (
               <div className="practice-tools">
@@ -1044,7 +1068,7 @@ export default function Speak(p: Props) {
                 id="typed-command"
                 value={typed}
                 maxLength={1000}
-                onChange={(e) => setTyped(e.target.value)}
+                onChange={(e) => { setTyped(e.target.value); if (online) { if (e.target.value.trim()) notebook.beginInput("text"); else notebook.endInput(); } }}
                 placeholder={labels.type}
                 autoComplete="off"
               />

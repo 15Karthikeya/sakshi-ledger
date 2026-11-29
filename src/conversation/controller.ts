@@ -79,6 +79,8 @@ export interface DraftView {
   version: number;
 }
 export interface Reply {
+  turnId?: string;
+  actions?: import("./lifecycle").DraftActions;
   review?: ReviewView;
   reviewId?: string;
   history?: Transaction[];

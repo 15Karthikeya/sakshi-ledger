@@ -14,7 +14,7 @@ class ContextInput(Schema):
 
 
 class Command(Schema):
-    reviewWhenReady: bool | None = Field(default=None, description="Prepare/revise/reverse and offer the final review in this same call if complete. Use to avoid a separate review_entry round trip; missing facts still return an incomplete draft.")
+    reviewWhenReady: bool | None = Field(default=None, description="Legacy optional hint; complete proposals automatically return their final financial review. Omit this field.")
     turnId: str = Field(min_length=1, max_length=100, description="Exact current user turnId from notebook state; never invent it.")
     draftId: str | None = Field(default=None, max_length=100)
     revision: int | None = Field(default=None, ge=1)
@@ -82,7 +82,7 @@ def notebook_tools(bridge):
             description=(
                 "Read device date, employer IDs, draft and previous query. "
                 "Search names/aliases or paginate with offset/limit. "
-                "Call before resolving names, corrections or date follow-ups."
+                "Search only when the fresh turn snapshot lacks required IDs or facts."
             ),
             input_schema=ContextInput,
             output_schema=NotebookResult,

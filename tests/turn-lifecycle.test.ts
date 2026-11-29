@@ -29,6 +29,8 @@ describe("native response receipts and financial review lifecycle", () => {
     const a = app(), offer = await a.prepare();
     a.state.started("t1", "speech-1");
     a.state.completed("t1", "speech-1", "completed", [{ id: "answer", role: "assistant", text: offer.say }]);
+    expect(a.state.reviewView()?.canSave).toBe(false); // Generated text is not playback evidence.
+    a.state.spokenReview("t1", "speech-1", offer.reviewId!, a.state.view()!.version);
     expect(a.state.currentReply()?.review).toMatchObject({ canSave: true, status: "awaiting_authorization" });
     a.state.beginTurn("t2", "what is my balance?");
     await a.run({ operation: "query_balance" }, "t2");
@@ -42,6 +44,54 @@ describe("native response receipts and financial review lifecycle", () => {
     a.state.started("t1", "speech");
     a.state.completed("t1", "speech", "completed", [{ id: "partial", role: "assistant", text: "Ramesh. Save?" }]);
     expect(a.state.reviewView()?.canSave).toBe(false);
+  });
+  it("reserves a presented review for the next actual response without exposing UI Save", async () => {
+    const a = app(), offer = await a.prepare(), d = a.state.view()!;
+    a.state.presentReview(offer.reviewId!, d.version);
+    expect(a.state.actions().canSave).toBe(true);
+    a.state.beginInput();
+    expect(a.state.actions()).toMatchObject({ canSave: false, canCancel: false, canReview: false });
+    a.state.beginTurn("t2", "actually 700");
+    expect(a.state.reviewView()).toMatchObject({ canSave: false, canRespond: true });
+    await expect(a.state.confirmFromUI(d.id!, d.version)).rejects.toThrow();
+    await a.run({ operation: "revise_entry", draftId: d.id, revision: d.version, earned: "700" }, "t2");
+    expect(a.state.view()).toMatchObject({ id: d.id, version: d.version + 1, earnedPaise: 70000, status: "review" });
+    expect(a.state.reviewView()).toMatchObject({ canSave: false, canRespond: false, status: "prepared" });
+    a.state.presentReview(a.state.reviewView()!.id, d.version); // Stale revision cannot present the correction.
+    expect(a.state.reviewView()?.canSave).toBe(false);
+  });
+  it("suppresses transaction controls for queries and removes a cancelled draft card", async () => {
+    const a = app(), offer = await a.prepare();
+    a.state.presentReview(offer.reviewId!);
+    a.state.beginTurn("t2", "balance");
+    await a.run({ operation: "query_balance" }, "t2");
+    expect(a.state.currentReply()?.draft).toBeUndefined();
+    expect(a.state.actions()).toMatchObject({ canSave: false, canCancel: false, canReview: false });
+    const d = a.state.view()!;
+    a.state.beginTurn("t3", "cancel that entry");
+    await a.run({ operation: "cancel_entry", draftId: d.id, revision: d.version }, "t3");
+    expect(a.state.view()?.status).toBe("cancelled");
+    expect(a.state.currentReply()?.draft).toBeUndefined();
+  });
+  it("does not offer continuation when the interrupted review was already visible", async () => {
+    const a = app(), offer = await a.prepare();
+    a.state.started("t1", "speech"); a.state.presentReview(offer.reviewId!);
+    a.state.completed("t1", "speech", "interrupted", []);
+    expect(a.state.recoveryAction(true)).toBeUndefined();
+    expect(a.state.actions().canSave).toBe(true);
+  });
+  it("restores actions after a native false interruption without clearing pending typed corrections", async () => {
+    const a = app(), offer = await a.prepare();
+    a.state.started("t1", "speech"); a.state.presentReview(offer.reviewId!);
+    a.state.beginInput("voice");
+    expect(a.state.actions().canSave).toBe(false);
+    a.state.releaseVoiceInput("old-turn", "speech");
+    expect(a.state.actions().canSave).toBe(false);
+    a.state.releaseVoiceInput("t1", "speech");
+    expect(a.state.actions().canSave).toBe(true);
+    a.state.beginInput("text");
+    a.state.releaseVoiceInput("t1", "speech");
+    expect(a.state.actions().canSave).toBe(false);
   });
   it("expires a presented review and rejects stale UI authorization", async () => {
     const a = app(), offer = await a.prepare();

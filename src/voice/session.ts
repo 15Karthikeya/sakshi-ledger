@@ -42,6 +42,8 @@ export class VoiceSession {
   private micChanging?: Promise<void>;
   private publishAllowed = false;
   private outputAllowed = true;
+  private outputEnabled = false;
+  private outputGeneration = 0;
   get microphoneEnabled() { return this.micEnabled; }
   get supportsMicrophone() { return this.publishAllowed; }
   get supportsAudioOutput() { return this.outputAllowed; }
@@ -64,7 +66,7 @@ export class VoiceSession {
   private lastTurn?: string;
   private captureAllowed = true;
   private responseByTurn = new Map<string, string>();
-  private responses = new Map<string, { turnId: string; segments: Map<string, string>; terminal: boolean }>();
+  private responses = new Map<string, { turnId: string; segments: Map<string, string>; terminal: boolean; outputGeneration: number }>();
   allowCapture(allowed: boolean) {
     this.captureAllowed = allowed;
     if (!allowed) void this.setMicrophone(false).catch(() => undefined);
@@ -84,6 +86,7 @@ export class VoiceSession {
     active = this;
     this.publishAllowed = !textOnly;
     this.outputAllowed = audio;
+    this.outputEnabled = audio;
     this.lease = lease ?? undefined;
     this.callbacks.state("connecting");
     try {
@@ -128,11 +131,19 @@ export class VoiceSession {
           this.lastTurn = value.turnId;
           this.responseGeneration++;
         }
-        const result = JSON.stringify(await this.callbacks.notebook(value));
+        // Worker playout alone cannot establish that this browser could hear it.
+        // Muting, blocked playback and output transitions invalidate that evidence.
+        const response = this.responses.get(value.responseId);
+        const audible = this.outputEnabled && response?.outputGeneration === this.outputGeneration &&
+          [...this.audio].some(el => !el.paused && !el.muted && el.volume > 0 && !el.error);
+        const envelope = value.action === "response_completed" && value.reviewPresentation
+          ? { ...value, reviewPresentation: { ...value.reviewPresentation, played: value.reviewPresentation.played === true && audible } }
+          : value;
+        const result = JSON.stringify(await this.callbacks.notebook(envelope));
         if (this.closed) throw new RpcError(2002, "Conversation ended");
         if (value.action === "response_started") {
           this.responseByTurn.set(value.turnId, value.responseId);
-          this.responses.set(value.responseId, { turnId: value.turnId, segments: new Map(), terminal: false });
+          this.responses.set(value.responseId, { turnId: value.turnId, segments: new Map(), terminal: false, outputGeneration: this.outputGeneration });
           if (this.responses.size > 64) {
             const oldest = this.responses.keys().next().value!;
             const origin = this.responses.get(oldest)!.turnId;
@@ -346,8 +357,11 @@ export class VoiceSession {
   }
   async setOutput(enabled: boolean) {
     if (enabled && !this.outputAllowed) throw new Error("Reconnect to enable spoken replies");
+    this.outputGeneration++;
+    this.outputEnabled = false;
     await this.rpc("voice.output", JSON.stringify({ enabled }));
     if (enabled) await this.room?.startAudio();
+    this.outputEnabled = enabled;
   }
   async readback(text: string, first?: () => void) {
     if (this.readbackWaiter) throw new Error("Readback already playing");

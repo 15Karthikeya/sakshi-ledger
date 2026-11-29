@@ -48,7 +48,8 @@ export class NotebookGateway {
       context: ["action", "offset", "limit", "search"],
       history: ["action", "offset"],
       response_started: ["action", "turnId", "responseId"],
-      response_completed: ["action", "turnId", "responseId", "status", "items"],
+      input_released: ["action", "turnId", "responseId"],
+      response_completed: ["action", "turnId", "responseId", "status", "items", "reviewPresentation"],
       invalidate: ["action"],
       turn: ["action", "turnId", "text", "createdAt", "resume"],
       command: ["action", "turnId", "callId", "command"],
@@ -64,10 +65,11 @@ export class NotebookGateway {
       if (!Number.isSafeInteger(offset) || (offset as number) < 0) throw new Error("Invalid memory page");
       return this.controller.online.history(offset as number);
     }
-    if (v.action === "response_started" || v.action === "response_completed") {
+    if (v.action === "response_started" || v.action === "response_completed" || v.action === "input_released") {
       if (typeof v.turnId !== "string" || typeof v.responseId !== "string" || !v.turnId.length || !v.responseId.length || v.turnId.length > 100 || v.responseId.length > 100)
         throw new Error("Invalid native response identity");
-      if (v.action === "response_started") this.controller.online.started(v.turnId, v.responseId);
+      if (v.action === "input_released") this.controller.online.releaseVoiceInput(v.turnId, v.responseId);
+      else if (v.action === "response_started") this.controller.online.started(v.turnId, v.responseId);
       else {
         if (!["completed", "interrupted", "failed"].includes(String(v.status)) || !Array.isArray(v.items) || v.items.length > 16)
           throw new Error("Invalid native response receipt");
@@ -78,7 +80,17 @@ export class NotebookGateway {
         });
         const status = v.status;
         if (status !== "completed" && status !== "interrupted" && status !== "failed") throw new Error("Invalid response outcome");
+        let presentation: { id: string; revision: number; played: boolean } | undefined;
+        if (v.reviewPresentation !== undefined) {
+          const p = v.reviewPresentation;
+          if (!p || typeof p !== "object" || !("id" in p) || !("revision" in p) || !("played" in p) ||
+              typeof p.id !== "string" || !p.id.length || p.id.length > 100 || typeof p.revision !== "number" || !Number.isSafeInteger(p.revision) || p.revision < 1 || typeof p.played !== "boolean")
+            throw new Error("Invalid review presentation");
+          presentation = { id: p.id, revision: p.revision, played: p.played };
+        }
         this.controller.online.completed(v.turnId, v.responseId, status, items);
+        if (status === "completed" && presentation?.played)
+          this.controller.online.spokenReview(v.turnId, v.responseId, presentation.id, presentation.revision);
       }
       return { accepted: true };
     }
@@ -237,6 +249,7 @@ function voiceReply(reply: Reply) {
     balances: reply.balances?.slice(0, 8),
     reviewId: reply.reviewId,
     review: reply.review,
+    turnId: reply.turnId,
     missing: reply.missing,
     history: [] as NonNullable<Reply["history"]>,
     historyNextOffset: reply.historyNextOffset,

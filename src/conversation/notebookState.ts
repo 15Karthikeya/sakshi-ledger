@@ -40,6 +40,9 @@ export class NotebookState {
   private queue: Promise<unknown> = Promise.resolve();
   private epoch = 0;
   private lastReply?: Reply;
+  private focus: "draft" | "query" | "conversation" = "conversation";
+  private inputPending: "voice" | "text" | undefined;
+  private pendingTools = 0;
   private receipts = new Map<string, TurnReceipt>();
   private order = 0;
   private listeners = new Set<() => void>();
@@ -48,11 +51,23 @@ export class NotebookState {
   snapshot = () => this.revision;
   private changed() { this.revision++; this.listeners.forEach(fn => fn()); }
   turns() { return [...this.receipts.values()].map(t => ({ ...t })); }
+  beginInput(source: "voice" | "text" = "voice") { this.inputPending = source; this.changed(); }
+  endInput() { if (this.inputPending) { this.inputPending = undefined; this.changed(); } }
+  releaseVoiceInput(turnId: string, responseId: string) {
+    if (this.inputPending === "voice" && this.turn?.id === turnId && this.receipts.get(turnId)?.responseId === responseId) this.endInput();
+  }
   recovery() { return this.turns().reverse().find(t => t.resumable && ["submitted", "accepted", "processing", "interrupted", "failed", "uncertain"].includes(t.status)); }
+  recoveryAction(connected: boolean) {
+    const request = this.recovery();
+    if (!request || (connected && ["submitted", "accepted", "processing"].includes(request.status))) return;
+    return { request, kind: request.status === "uncertain" && request.committing ? "reconcile" as const
+      : ["submitted", "failed"].includes(request.status) ? "retry" as const : "continue" as const };
+  }
   failedSend(id: string) {
     const receipt = this.receipts.get(id);
     if (receipt && !["completed", "awaiting_clarification", "awaiting_authorization"].includes(receipt.status))
-      this.setStatus(id, receipt.status === "submitted" ? "failed" : "uncertain", true);
+      this.setStatus(id, receipt.status === "submitted" ? "failed" : receipt.committing ? "uncertain" : "interrupted", true);
+    this.endInput();
   }
   async admission(id: string, text: string, resume: boolean) {
     if (!resume) {
@@ -71,6 +86,7 @@ export class NotebookState {
     if (old) { if (old.text !== text) throw new NotebookError("Conflicting input ID"); return old; }
     const receipt: TurnReceipt = { id, text, order: ++this.order, status: "submitted", resumable: true };
     this.receipts.set(id, receipt);
+    this.inputPending = "text";
     if (this.receipts.size > 128) {
       const terminal = this.turns().find(t => !t.resumable && t.id !== this.turn?.id);
       if (terminal) this.receipts.delete(terminal.id);
@@ -104,18 +120,16 @@ export class NotebookState {
     const committed = receipt.draftId && this.drafts.get(receipt.draftId)?.status === "saved";
     if (committed) { this.setStatus(turnId, "completed", false); return; }
     if (obsolete) { this.setStatus(turnId, receipt.committing ? "uncertain" : "interrupted", false); return; }
-    const review = this.review ?? this.turn?.review;
-    if (status === "completed" && review?.turn === turnId && items.some(item => item.text.includes(review.text)))
-      this.presentReview(review.id);
     const active = receipt.draftId ? this.drafts.get(receipt.draftId) : undefined;
     if (receipt.committing || active?.status === "uncertain") this.setStatus(turnId, "uncertain", true);
+    else if (this.validReview()?.status === "awaiting_authorization") this.setStatus(turnId, "awaiting_authorization", false);
     else if (status !== "completed") this.setStatus(turnId, status, this.turn?.id === turnId);
     else this.setStatus(turnId, active?.status === "saved" ? "completed"
       : this.validReview()?.status === "awaiting_authorization" ? "awaiting_authorization"
       : active?.status === "incomplete" ? "awaiting_clarification" : "completed", false);
   }
   private validReview() {
-    const review = this.review ?? this.turn?.review;
+    const review = this.review;
     if (review && this.now().getTime() - review.at > 120000 && ["prepared", "awaiting_authorization"].includes(review.status))
       review.status = "expired";
     return review;
@@ -123,21 +137,49 @@ export class NotebookState {
   reviewView(): ReviewView | undefined {
     const r = this.validReview();
     if (!r) return;
+    const d = this.drafts.get(r.draftId);
+    const valid = r.status === "awaiting_authorization" && d?.status === "review" && d.version === r.revision && this.active === d.id;
     return { id: r.id, draftId: r.draftId, revision: r.revision, status: r.status,
-      canSave: r.status === "awaiting_authorization", expiresAt: r.at + 120000 };
+      canSave: valid && r.turn === this.turn?.id && !this.inputPending && !this.pendingTools && this.focus === "draft",
+      canRespond: valid && !!this.turn && this.turn.review === r && r.turn !== this.turn.id,
+      expiresAt: r.at + 120000 };
   }
-  presentReview(id: string) {
+  presentReview(id: string, revision?: number) {
     const r = this.validReview();
-    if (r && r.id === id && r.status === "prepared") { r.status = "awaiting_authorization"; this.changed(); }
+    if (r && r.id === id && (revision === undefined || r.revision === revision) && r.turn === this.turn?.id && !this.inputPending && r.status === "prepared") {
+      r.status = "awaiting_authorization";
+      this.setStatus(r.turn, "awaiting_authorization", false);
+    }
+  }
+  /** Only the authenticated native controlled segment may request spoken presentation. */
+  spokenReview(turnId: string, responseId: string, id: string, revision: number) {
+    const receipt = this.receipts.get(turnId);
+    if (this.turn?.id === turnId && receipt?.responseId === responseId) this.presentReview(id, revision);
+  }
+  actions() {
+    const d = this.focus === "draft" && this.active ? this.drafts.get(this.active) : undefined;
+    const review = this.validReview();
+    const receipt = this.turn ? this.receipts.get(this.turn.id) : undefined;
+    const pending = !!this.inputPending || this.pendingTools > 0 ||
+      (!!receipt && ["accepted", "processing"].includes(receipt.status) && !(review?.turn === this.turn?.id && review?.status === "awaiting_authorization"));
+    const available = !!d && !pending && !["saved", "cancelled", "saving", "uncertain"].includes(d.status ?? "");
+    return { pending, canSave: available && !!this.reviewView()?.canSave,
+      canCancel: available && !!this.reviewView()?.canSave,
+      canReview: available && !!d && !this.missing(d).length && (!review || review.status === "expired") };
   }
   expireReviews() { this.validReview(); this.changed(); }
   private supersedeReview() {
-    const r = this.review ?? this.turn?.review;
+    const r = this.review;
     if (r && ["prepared", "awaiting_authorization"].includes(r.status)) r.status = "superseded";
     this.review = undefined;
     if (this.turn) this.turn.review = undefined;
     const d = this.active ? this.drafts.get(this.active) : undefined;
     if (d?.status === "review") d.status = "incomplete";
+  }
+  private retireDraftRequests(id: string) {
+    for (const receipt of this.receipts.values()) if (receipt.draftId === id && !receipt.committing) {
+      receipt.status = "completed"; receipt.resumable = false;
+    }
   }
   constructor(private ledger: LedgerService, private lang: () => Lang,
     private uuid: () => string = () => crypto.randomUUID(), private now: () => Date = () => new Date()) {
@@ -178,15 +220,17 @@ export class NotebookState {
     this.epoch++;
     // An offer is eligible for exactly the next actual user turn. Queries,
     // corrections, interruptions and subject changes cannot reuse an old yes.
-    const offered = this.validReview()?.status === "awaiting_authorization" ? this.review : undefined;
+    const offered = this.validReview()?.status === "awaiting_authorization" && this.review?.turn === this.turn?.id ? this.review : undefined;
     if (!offered) this.supersedeReview();
     this.turn = { id, text, review: offered };
-    this.review = undefined;
+    this.inputPending = undefined;
+    this.focus = this.active && !["saved", "cancelled"].includes(this.drafts.get(this.active)!.status) ? "draft" : "conversation";
     this.remember({ id, role: "user", text, createdAt, turnId: id });
     receipt.status = "accepted"; receipt.resumable = true;
     this.changed();
   }
   invalidate() {
+    this.inputPending = undefined;
     this.epoch++; this.supersedeReview();
     const d = this.active ? this.drafts.get(this.active) : undefined;
     if (d?.status === "review") d.status = "incomplete";
@@ -202,8 +246,9 @@ export class NotebookState {
   async settle() { this.invalidate(); await this.queue; }
   currentReply(): Reply | undefined {
     if (!this.lastReply) return;
-    const draft = this.view();
-    return { ...this.lastReply, draft, review: this.reviewView(), reviewId: this.reviewView()?.canSave ? this.reviewView()?.id : undefined, phase: draft?.status === "saved" ? "COMPLETED" : draft?.status === "cancelled" ? "IDLE"
+    const active = this.view();
+    const draft = this.focus === "draft" && active?.status !== "cancelled" ? active : undefined;
+    return { ...this.lastReply, draft, queryResult: this.focus === "query" ? this.lastReply.queryResult : undefined, actions: this.actions(), review: this.focus === "draft" ? this.reviewView() : undefined, reviewId: this.reviewView()?.canSave ? this.reviewView()?.id : undefined, phase: draft?.status === "saved" ? "COMPLETED" : draft?.status === "cancelled" ? "IDLE"
       : draft?.status === "incomplete" ? "CLARIFYING" : this.lastReply.phase,
       expectsAnswer: draft?.status === "incomplete" || draft?.status === "review" };
   }
@@ -241,7 +286,7 @@ export class NotebookState {
         date: d.date, earnedPaise: d.earnedPaise, paidPaise: d.paidPaise,
       })), query: this.query, referenceEmployerId: this.referenceEmployerId,
       missing: this.active ? this.missing(this.drafts.get(this.active)!) : [],
-      turnId: this.turn?.id, offeredReview: this.turn?.review?.status === "awaiting_authorization" && this.validReview()?.status === "awaiting_authorization" ? {
+      turnId: this.turn?.id, offeredReview: this.reviewView()?.canRespond && this.turn?.review ? {
         id: this.turn.review.id, draftId: this.turn.review.draftId,
         revision: this.turn.review.revision, turn: this.turn.review.turn,
       } : undefined,
@@ -251,7 +296,7 @@ export class NotebookState {
   }
   private answer(say = "", extra: Partial<Reply> = {}): Reply {
     const d = this.view();
-    this.lastReply = { say, review: this.reviewView(), phase: d?.status === "review" ? "CONFIRMING" : d?.status === "incomplete" ? "CLARIFYING" : "IDLE",
+    this.lastReply = { say, turnId: this.turn?.id, review: this.reviewView(), phase: d?.status === "review" ? "CONFIRMING" : d?.status === "incomplete" ? "CLARIFYING" : "IDLE",
       expectsAnswer: d?.status === "incomplete" || d?.status === "review", draft: d,
       missing: this.active ? this.missing(this.drafts.get(this.active)!) : [], ...extra };
     this.changed(); return this.lastReply;
@@ -259,7 +304,8 @@ export class NotebookState {
   private missing(d: Draft) {
     return [...(!d.employerName ? ["employer"] : []),
       ...(!d.reversal && d.earnedPaise === undefined && d.paidPaise === undefined ? ["amount_or_kind"] : []),
-      ...(d.needsDate ? ["date"] : []), ...(d.unresolved ? [d.unresolved] : []), ...(d.reversal && !d.recordId ? ["record"] : [])];
+      ...(d.needsDate ? ["date"] : []), ...(d.unresolved ? [d.unresolved] : []), ...(d.reversal && !d.recordId ? ["record"] : []),
+      ...(d.duplicateIds?.length && d.duplicateDecision !== "another" && !d.recordId ? ["duplicate_decision"] : [])];
   }
   private ensure(turnId: string, epoch: number, signal?: AbortSignal) {
     signal?.throwIfAborted();
@@ -267,12 +313,14 @@ export class NotebookState {
   }
   execute(command: Command, turnId: string, signal?: AbortSignal): Promise<Reply> {
     const epoch = this.epoch;
+    this.pendingTools++; this.changed();
     const result = this.queue.then(() => {
       this.ensure(turnId, epoch, signal);
       return this.apply(command, turnId, epoch, signal);
     });
-    this.queue = result.catch(() => undefined);
-    return result;
+    const settled = result.finally(() => { this.pendingTools--; this.changed(); });
+    this.queue = settled.catch(() => undefined);
+    return settled;
   }
   private async apply(c: Command, turn: string, epoch: number, signal?: AbortSignal): Promise<Reply> {
     const check = () => this.ensure(turn, epoch, signal);
@@ -280,6 +328,7 @@ export class NotebookState {
     const all = await this.ledger.transactions(); check();
     const m = messages(this.lang());
     if (["query_balance", "generate_statement", "inspect_history"].includes(c.operation)) {
+      this.focus = "query";
       const receipt = this.receipts.get(turn);
       if (receipt) receipt.draftId = undefined;
       this.supersedeReview();
@@ -312,14 +361,21 @@ export class NotebookState {
     }
     if (c.operation === "request_clarification") {
       this.supersedeReview();
+      this.focus = this.active && this.receipts.get(turn)?.draftId === this.active ? "draft" : "conversation";
       return this.answer(); // The LLM asks the focused question in the user's language.
     }
     let d = c.draftId ? this.drafts.get(c.draftId) : this.active ? this.drafts.get(this.active) : undefined;
+    this.focus = "draft";
+    const existingReview = this.validReview();
+    if (c.operation === "review_entry" && d && c.draftId === d.id && c.revision === d.version &&
+        existingReview?.turn === turn && existingReview.draftId === d.id && existingReview.revision === d.version &&
+        ["prepared", "awaiting_authorization"].includes(existingReview.status) && existingReview.ledger === JSON.stringify(all))
+      return this.answer(existingReview.text, { reviewId: existingReview.id });
     if (d && all.some(record => record.commandId === d!.id)) d.status = "saved";
     if (c.operation === "respond_to_review") {
       if (!d || d.status === "saved" || c.draftId !== d.id || c.revision !== d.version) throw new NotebookError("Review no longer matches the draft");
       const offered = this.turn!.review;
-      if (!offered || offered.status !== "awaiting_authorization" || c.reviewId !== offered.id || offered.draftId !== d.id || offered.revision !== d.version ||
+      if (!this.reviewView()?.canRespond || !offered || c.reviewId !== offered.id || offered.draftId !== d.id || offered.revision !== d.version ||
         offered.turn === turn || this.now().getTime() - offered.at > 120000 || !c.evidence?.trim() ||
         !this.turn!.text.includes(c.evidence) || c.evidence.trim() !== this.turn!.text.trim())
         throw new NotebookError("A new user response to this exact review is required");
@@ -332,11 +388,11 @@ export class NotebookState {
     if (c.operation === "resume_entry") {
       if (!d || c.draftId !== d.id || c.revision !== d.version || d.status === "saved") throw new NotebookError("Select the current unfinished draft ID and revision");
       this.active = d.id; d.status = "incomplete"; this.review = undefined;
-      return this.answer();
     }
     if (c.operation === "cancel_entry") {
       if (!d || c.draftId !== d.id || c.revision !== d.version || d.status === "saved") throw new NotebookError("Select the current unfinished draft ID and revision");
       d.status = "cancelled"; this.active = d.id; this.review = undefined;
+      this.retireDraftRequests(d.id);
       return this.answer(m.cancelled());
     }
     if (c.operation === "prepare_entry" || c.operation === "reverse_entry") {
@@ -405,7 +461,8 @@ export class NotebookState {
       if (oldest) this.drafts.delete(oldest.id);
     }
     if (d.employerId) this.referenceEmployerId = d.employerId;
-    if (c.operation !== "review_entry" && !c.reviewWhenReady) return this.answer();
+    // A complete proposal always gets one final review. The former
+    // reviewWhenReady hint remains accepted for wire compatibility.
     if (this.missing(d).length)
       return this.answer();
     const reversed = new Set(all.filter(r => r.type === "REVERSAL").map(r => r.correctsId));
@@ -429,7 +486,8 @@ export class NotebookState {
     return this.answer(reviewText, { reviewId: this.review.id });
   }
   private async commit(d: Draft, review: Review, check: () => void): Promise<Reply> {
-    const receipt = this.turn ? this.receipts.get(this.turn.id) : undefined;
+    const origin = this.turn?.id;
+    const receipt = origin ? this.receipts.get(origin) : undefined;
     try { return await this.ledger.withExclusiveWrite(async () => {
       check();
       const all = await this.ledger.transactions(); check();
@@ -462,6 +520,10 @@ export class NotebookState {
       d.status = "saved"; review.status = "saved"; this.review = undefined;
       if (receipt) { receipt.committing = false; receipt.status = "completed"; receipt.resumable = false; }
       this.referenceEmployerId = d.employerId;
+      if (this.turn?.id !== origin) {
+        this.changed();
+        return { say: messages(this.lang()).saved(""), phase: "COMPLETED", expectsAnswer: false, turnId: origin, saved, alreadySaved };
+      }
       return this.answer(messages(this.lang()).saved(""), { phase: "COMPLETED", saved, alreadySaved, draft: this.view() });
     }); } catch (error) {
       if (receipt?.committing) { d.status = "uncertain"; review.status = "uncertain"; this.setStatus(receipt.id, "uncertain", true); }
@@ -475,25 +537,29 @@ export class NotebookState {
   }
   async confirmFromUI(id: string, revision: number): Promise<Reply> {
     const d = this.drafts.get(id), offered = this.review;
-    if (!d || !offered || offered.status !== "awaiting_authorization" || offered.draftId !== id || offered.revision !== revision || d.version !== revision || this.now().getTime() - offered.at > 120000)
+    if (!this.actions().canSave || !d || !offered || offered.draftId !== id || offered.revision !== revision || d.version !== revision)
       throw new NotebookError("Review this draft again before saving");
+    this.pendingTools++;
     this.invalidate();
     const epoch = this.epoch;
-    const result = this.queue.then(() => this.commit(d, offered, () => { if (epoch !== this.epoch) throw new NotebookError("Draft changed"); }));
+    const result = this.queue.then(() => this.commit(d, offered, () => { if (epoch !== this.epoch) throw new NotebookError("Draft changed"); }))
+      .finally(() => { this.pendingTools--; this.changed(); });
     this.queue = result.catch(() => undefined);
     return result;
   }
   async cancelFromUI(id: string, revision: number): Promise<Reply> {
     const d = this.drafts.get(id);
-    if (!d || d.version !== revision || d.status === "saved") throw new NotebookError("Draft no longer available");
+    if (!this.actions().canCancel || !d || d.version !== revision) throw new NotebookError("Draft no longer available");
+    this.pendingTools++;
     this.invalidate();
     const epoch = this.epoch;
     const result = this.queue.then(() => {
       if (epoch !== this.epoch) throw new NotebookError("The user moved to another request");
       if (d.status === "saved") throw new NotebookError("Already committed; use a reversal instead");
       d.status = "cancelled"; this.active = d.id;
+      this.retireDraftRequests(d.id);
       return this.answer(messages(this.lang()).cancelled());
-    });
+    }).finally(() => { this.pendingTools--; this.changed(); });
     this.queue = result.catch(() => undefined);
     return result;
   }

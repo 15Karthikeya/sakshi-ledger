@@ -149,11 +149,13 @@ added to the two-command local architecture.
 ## Verification status
 
 The backend restructure was initially reviewed in source without execution.
-The subsequent authorized Speak reliability phase passed the production build,
+The subsequent authorized Speak reliability phase at `9e0535e` passed the production build,
 124 focused TypeScript regressions and 16 Python regressions. These use local
 state and mocked transports; no browser automation or live provider calls were run.
 Live multilingual quality, mobile interactions and interruption latency remain
 separate verification work. The build reports a large lazy-loaded voice chunk.
+The final action/presentation refinement after that commit has not been built or
+tested, per instruction. Its regression code is updated for later verification.
 
 ## Unified conversations
 
@@ -172,7 +174,8 @@ Leaving Speak mutes capture; returning does not automatically restart it.
 
 Financial tools prepare/revise one stable draft and offer one final review.
 A review becomes actionable only after its financial facts have been presented
-visually or its complete readout has finished. Queries, corrections and expiration
+visually or its controlled native readout has actually played with audio enabled.
+Response generation alone cannot establish presentation. Queries, corrections and expiration
 invalidate the authoritative Save state.
 A later user response is interpreted by the LLM; the device checks the exact review,
 draft revision, real input turn, single-use authorization and unchanged ledger before

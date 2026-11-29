@@ -18,5 +18,12 @@ export interface ReviewView {
   revision: number;
   status: ReviewStatus;
   canSave: boolean;
+  canRespond: boolean;
   expiresAt: number;
+}
+export interface DraftActions {
+  canSave: boolean;
+  canCancel: boolean;
+  canReview: boolean;
+  pending: boolean;
 }

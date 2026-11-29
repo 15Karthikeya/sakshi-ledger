@@ -90,6 +90,17 @@ const credentials = () =>
       new Response(JSON.stringify({ url: "ws://localhost", token: "test" })),
   );
 describe("Voice-Starter lifecycle adapted for Sakshi", () => {
+  it("does not accept worker playout evidence when the browser has no audible output", async () => {
+    credentials();
+    const c = callbacks(), voice = new VoiceSession(c);
+    await voice.start("en-IN", true, false);
+    const rpc = fake.rooms[0].methods.get("sakshi.notebook");
+    await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "turn", turnId: "turn", text: "work" }) });
+    await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "response_started", turnId: "turn", responseId: "speech" }) });
+    await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "response_completed", turnId: "turn", responseId: "speech", status: "completed", items: [], reviewPresentation: { id: "review", revision: 1, played: true } }) });
+    expect(c.notebook).toHaveBeenLastCalledWith(expect.objectContaining({ reviewPresentation: { id: "review", revision: 1, played: false } }));
+    voice.close();
+  });
   it("prevents a pending permission result from enabling capture after leaving Speak", async () => {
     credentials();
     let release!: () => void;

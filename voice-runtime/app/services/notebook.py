@@ -27,6 +27,10 @@ class NotebookBridge:
         self.accepted = {}
         self.pending_response = None
         self.response_tasks = set()
+        self.review_offer = None
+        self.controlled_review = None
+        self.output_version = 0
+        self.review_segments = set()
 
     async def call(self, action, **fields):
         if self.closed:
@@ -86,7 +90,11 @@ class NotebookBridge:
         if turn_id != self.turn_id:
             raise ToolFailure("stale_turn", "The user has moved to a new request.")
         self.last_activity = time.monotonic()
-        return await self.call("command", turnId=turn_id, callId=call_id, command=command)
+        result = await self.call("command", turnId=turn_id, callId=call_id, command=command)
+        reply = result.get("reply", {})
+        review = reply.get("review", {})
+        self.review_offer = (call_id, turn_id, review, reply.get("say", "")) if review.get("status") == "prepared" else None
+        return result
 
     def close(self):
         self.closed = True
@@ -136,14 +144,72 @@ async def restore_history(agent, bridge):
 
 
 def install_response_receipts(ctx, session, bridge):
+    playbacks = {}
+    audio = session.output.audio
+    if audio is not None:
+        @audio.on("playback_finished")
+        def played(event):
+            handle = session.current_speech
+            if handle is not None and handle.id in playbacks:
+                playbacks[handle.id].append(event)
+
+    @session.on("agent_false_interruption")
+    def false_interruption(_event):
+        handle, turn_id = session.current_speech, bridge.turn_id
+        if handle is None or not turn_id:
+            return
+        async def release():
+            try:
+                await bridge.call("input_released", turnId=turn_id, responseId=handle.id)
+            except Exception:
+                logging.getLogger("sakshi.voice").warning("False-interruption checkpoint unavailable")
+        task = asyncio.create_task(release())
+        bridge.response_tasks.add(task)
+        task.add_done_callback(bridge.response_tasks.discard)
+
+    @session.on("function_tools_executed")
+    def reviewed(event):
+        offer = bridge.review_offer
+        if not offer or offer[1] != bridge.turn_id or bridge.closed or session.user_state == "speaking" or (
+            session.current_speech is not None and session.current_speech.interrupted
+        ):
+            return
+        commands = [call for call in event.function_calls if call.name == "notebook_command"]
+        if len(commands) != 1 or commands[0].call_id != offer[0]:
+            return
+        if offer[2]["id"] in bridge.review_segments:
+            event.cancel_tool_reply()
+            return
+        # The device already generated this exact localized summary. One native
+        # say replaces the model's review continuation, including in silent mode.
+        bridge.review_offer = None
+        bridge.controlled_review = offer
+        try:
+            session.say(offer[3], allow_interruptions=True)
+        except Exception:
+            bridge.controlled_review = None
+            logging.getLogger("sakshi.voice").warning("Native review segment unavailable")
+            return  # Keep ordinary model/visual recovery when native say fails.
+        event.cancel_tool_reply()
+        bridge.review_segments.add(offer[2]["id"])
+        if len(bridge.review_segments) > 64:
+            bridge.review_segments = {offer[2]["id"]}
+
     @session.on("speech_created")
     def created(event):
         handle = event.speech_handle
         # Capture provenance synchronously at native handle creation, never when
         # a delayed completion/checkpoint callback happens to arrive.
-        turn_id = bridge.pending_response if event.source == "generate_reply" else None
-        if turn_id:
+        controlled = bridge.controlled_review if event.source == "say" else None
+        if controlled:
+            bridge.controlled_review = None
+        turn_id = controlled[1] if controlled else bridge.pending_response if event.source == "generate_reply" else None
+        if turn_id and not controlled:
             bridge.pending_response = None
+        output_version = bridge.output_version
+        audio_enabled = session.output.audio_enabled and audio is not None
+        if controlled:
+            playbacks[handle.id] = []
         sink = session.output.transcription
         while sink is not None:
             stamp = getattr(sink, "set_attributes", None)
@@ -167,12 +233,24 @@ def install_response_receipts(ctx, session, bridge):
                         break
                     items.append(candidate)
                 status = "failed" if handle.exception() else "interrupted" if handle.interrupted else "completed"
+                presentation = {}
+                if controlled:
+                    segments = playbacks.get(handle.id, [])
+                    presentation["reviewPresentation"] = {
+                        "id": controlled[2]["id"], "revision": controlled[2]["revision"],
+                        "played": status == "completed" and audio_enabled and session.output.audio_enabled
+                        and output_version == bridge.output_version and bool(segments)
+                        and all(not segment.interrupted for segment in segments)
+                        and any(segment.playback_position > 0 for segment in segments),
+                    }
                 await bridge.call("response_completed", turnId=turn_id, responseId=handle.id,
-                                  status=status, items=items)
+                                  status=status, items=items, **presentation)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 logging.getLogger("sakshi.voice").warning("Native response checkpoint unavailable")
+            finally:
+                playbacks.pop(handle.id, None)
         task = asyncio.create_task(checkpoint())
         bridge.response_tasks.add(task)
         task.add_done_callback(bridge.response_tasks.discard)
@@ -240,6 +318,7 @@ def install_notebook_rpc(ctx, session, agent, bridge):
                 raise ValueError
         except (TypeError, ValueError, KeyError):
             raise rtc.RpcError(2002, "Invalid audio output setting") from None
+        bridge.output_version += 1
         session.output.set_audio_enabled(value["enabled"])
         return json.dumps({"accepted": True})
 

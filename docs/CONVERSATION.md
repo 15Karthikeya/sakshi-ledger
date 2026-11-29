@@ -1,8 +1,9 @@
 # Sakshi conversation boundaries
 
-Implementation on `redesign/stitch-frontend`. Production compilation and focused
-local regressions pass. Live voice quality, browser behavior and latency have
-**not** been verified.
+Implementation on `redesign/stitch-frontend`. The last verified baseline is
+`9e0535e`; the final action/presentation refinement after it has **not** been
+executed, built or tested, as requested. Live voice quality, browser behavior and
+latency remain unverified.
 
 ## Flow
 
@@ -66,12 +67,21 @@ response parts, rather than wall-clock timestamps or callback arrival order.
 
 Review preparation is separate from presentation. Save becomes available only
 after all displayed financial fact blocks have intersected the visible conversation
-viewport, or the native response containing the complete localized review finishes.
+viewport, or the controlled native review segment has completed successful audio
+playout with output enabled throughout and audible browser playback available.
+The segment is bound to the exact review ID/revision and originating turn; no
+substring comparison with model text is used. Native `say` replaces the model's
+review continuation, rather than playing a second review or using another TTS engine.
 An interrupted or partial readout alone cannot authorize a review. These signals
 establish presentation, not proof of human attention or semantic approval.
-The same authoritative review projection governs the model and the Save control.
-`reviewWhenReady` combines preparation/revision and review into one typed tool call;
-no additional classification or summarization model was introduced.
+One authoritative review distinguishes `canSave` for UI authorization in its
+originating turn from `canRespond` for interpreting the next actual user response.
+Starting input withdraws UI actions immediately. The view and UI executor use the
+same action projection. Queries preserve unfinished financial tasks without showing
+their controls, cancelled cards disappear, and saved receipts have no actions.
+Complete preparation/revision proposals automatically review in the same tool call;
+the former `reviewWhenReady` hint remains accepted for wire compatibility only.
+No additional classification or summarization model was introduced.
 
 ## Bounded memory
 
@@ -166,7 +176,7 @@ Text-only connectivity never claims to be listening.
 
 ## Verification and remaining limits
 
-The authorized reliability phase passed `npm run build`, 124 focused TypeScript
+The preceding reliability phase at `9e0535e` passed `npm run build`, 124 focused TypeScript
 tests across eight files, and 16 Python tests in `test_sakshi.py` and
 `test_response_receipts.py`. Existing tests were retained. Review fixtures now
 explicitly simulate presentation rather than equating generation with consent.
@@ -179,6 +189,18 @@ lost acknowledgements, uncertain persisted writes, duplicate admission, late res
 provenance, native interruption receipts, capture permission races, output-only
 transport upgrades, append-only financial operations and offline conversation rules.
 The DOM scroll anchor and visual presentation observer still require browser testing.
+
+The final refinement updates regression code for review ownership, immediate action
+withdrawal, query/cancellation visibility, native controlled review playout, disabled
+output and interrupted/muted playback. These updated tests were **not executed**.
+Corrupted question-mark strings in Speak's Telugu/Hindi controls and recovery messages
+were replaced with actual localized text. Native-language wording still needs user review.
+
+Before end-to-end testing, exercise a complete entry and explicit Save; a correction
+while an old review is visible; a balance question with an unfinished task; cancellation;
+review expiry; text-only output with the panel collapsed; interrupted and blocked audio;
+disconnect after acknowledgement; uncertain-write reconciliation; switching practice
+notebooks while a send is pending; and reading older messages while new text arrives.
 
 Further verification must cover:
 

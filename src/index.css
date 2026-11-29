@@ -1781,3 +1781,4 @@ details form {
 .request-recovery { margin: 0 16px 12px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
 .request-recovery p { margin: 0 0 6px; }
 .original-entry { padding: 8px 10px; border-left: 2px solid var(--brand); background: var(--brand-soft); margin-bottom: 8px; }
+.review-actions { min-height: 44px; }
