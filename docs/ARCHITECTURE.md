@@ -1,7 +1,8 @@
 # Managed Sakshi application architecture
 
 Implementation-phase design, not a claim of tested runtime readiness. The Stitch
-frontend and existing financial/conversational behavior are preserved.
+frontend and financial features are preserved. The final conversational phase is
+described in [CONVERSATION.md](CONVERSATION.md).
 
 ## Boundaries
 
@@ -102,7 +103,10 @@ paid model entitlement, speech accuracy, physical playback or measured latency.
 Token issuance checks that the requested input/output stages are configured and
 the worker/transport are ready. Text-only silent use does not require STT/TTS keys.
 Text-only startup skips employer hints because STT is disabled; notebook tools
-still fetch context on demand. No financial controller or intent redesign occurs.
+still fetch context on demand. Online turns now use the native LLM tool loop and
+the device-owned NotebookState boundary; the parser remains offline-only.
+Temporary discovery failures do not recreate the frontend voice kit or close a
+healthy conversation. Text and speech readiness are consumed independently.
 
 ## Cleanup decisions
 
@@ -121,5 +125,7 @@ deployment. No cloud manifests, database service or new voice framework was adde
 
 No tests, builds, linting, type checks, browser automation, service startup or live
 provider calls were executed during this implementation phase. Existing tests
-were not deleted or edited. Integration/lifecycle verification must be performed
+were not deleted. Existing transport/confirmation contract assertions have been
+adapted to the new architecture, with additional state/authorization regression
+coverage. Integration/lifecycle verification must be performed
 when the user authorizes the later testing phase.

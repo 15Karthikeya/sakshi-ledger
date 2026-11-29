@@ -1,6 +1,7 @@
 # Voice-Starter integration plan
 
 Current lifecycle/setup is documented in [ARCHITECTURE.md](ARCHITECTURE.md).
+The final conversation design is documented in [CONVERSATION.md](CONVERSATION.md).
 Use the root `.env`, `npm run setup` once, and `npm run dev` + `npm run backend`.
 The following records the engine integration boundaries; the earlier manual
 multi-terminal startup and separate worker env example have been superseded.
@@ -22,8 +23,10 @@ allowlists, workbench RPC/event contracts and session lifecycle fencing.
 The old transcript-only worker and per-turn Node model proxy are replaced by one
 native session with contextual model history and typed notebook tools. Browser
 ledger RPCs return authoritative records/calculations and draft state. No model
-can call a save/approve tool. Confirmations use the actual captured user turn or
-existing UI controls, and the same deterministic financial executor as offline use.
+can bypass the device financial executor. A model may interpret a response to a
+review, but its tool request must match a device-issued review, later actual user
+turn, exact full user input, draft identity/revision and ledger snapshot. Explicit
+UI controls use the same ledger service.
 Proposal tools never parse a paraphrase of a model response as a user approval.
 
 ## Replaced and removed
@@ -52,18 +55,24 @@ LLM history and its native cancellable tool loop; no Node inference loop remains
 Sakshi's React/Vite shell, authenticates its agent, streams captions and fences
 late callbacks. It is an application transport binding, not a speech engine.
 `NotebookGateway` sends captured/typed user turns separately from model proposals.
-`ConversationController` remains the deterministic notebook draft/confirmation
-executor for both local parsing and native tools; it never runs a second model.
+`NotebookState` is the online device-owned financial state boundary. It never
+interprets language. `ConversationController` is now explicitly the offline
+compatibility parser/controller; its old online preflight/proposal entry points
+were removed. It does not intercept native model turns.
 
 The browser owns authoritative records, exact arithmetic and durable command IDs.
 The runtime's tool state/idempotency is ephemeral and is not advertised as durable
-exactly-once financial storage. Native tools can only read or propose; actual
-confirmation is handled on the device from the user input path. Invalid revisions
+exactly-once financial storage. Native tools read/propose and may interpret an
+actual user's review response; the device validates its provenance and financial
+state before committing. Invalid revisions
 invalidate approval. Callback generations, turn IDs, call digests and notebook
 locks reject stale/replayed/conflicting work. Large employer lists are searched
-and paginated; raw transaction history is never included in model context.
+and paginated. Original transaction rows are disclosed only by explicit bounded
+history/duplicate tools, so corrections can target real record IDs. Ordinary
+context and save outcomes do not dump raw transaction rows.
 
 Readback uses the same native session with microphone capture disabled. Caption
 and audio completion are distinct: first audio uses actual media playback, not
 RPC acknowledgement. Text-only sessions honor the existing read-aloud setting.
-The core UI/domain/storage files were retained; no frontend redesign was added.
+The completed Stitch UI and core domain/storage implementation remain in place;
+conversation controls were corrected without another visual redesign.

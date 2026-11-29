@@ -1,4 +1,4 @@
-﻿# Sakshi Ledger
+# Sakshi Ledger
 
 A standalone voice wage notebook with a React frontend and one managed application
 backend. The Stitch-based UI, Telugu/Hindi/Indian English, IndexedDB records,
@@ -13,7 +13,7 @@ voice. uv installs the pinned Python 3.13 environment. On Windows, install uv wi
 Cloud account are not required.
 
 ```powershell
-cd "E:\sakshi voice app 1\sakshi-ledger"
+cd sakshi-ledger
 npm ci
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
@@ -152,3 +152,22 @@ Per the implementation-phase instruction, **no tests, builds, linting, type chec
 browser automation, startup runs or live provider calls were executed for this
 restructure**. Existing tests are intact. Architecture and dependency paths were
 reviewed in source; runtime verification is deferred until requested.
+
+## Unified conversations
+
+Consented online typing and speech use one native AgentSession and LLM tool loop.
+Typing bypasses STT. Muting the microphone keeps the conversation connected; a
+text-only connection upgrades through a new native room only when microphone
+publishing is explicitly requested. Device-owned drafts and bounded recent history
+survive that transition. The panel respects manual collapse across navigation and
+only follows new messages while you are near the bottom.
+
+Financial tools prepare/revise one stable draft and offer one final review.
+A later user response is interpreted by the LLM; the device checks the exact review,
+draft revision, real input turn, single-use authorization and unchanged ledger before
+saving. The on-screen Save button is an explicit alternative. Read-only queries need
+no approval. Offline compatibility is labelled and explicitly selectable; a failed
+online send is never silently parsed locally. Unsent text remains available for retry.
+
+See [conversation boundaries and deferred verification](docs/CONVERSATION.md).
+No runtime or provider verification is claimed for this implementation phase.

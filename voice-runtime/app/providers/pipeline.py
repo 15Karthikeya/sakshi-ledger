@@ -79,6 +79,10 @@ def create_session(
         )
 
     return AgentSession(
+        # Context + original-history + revision + final review can require more
+        # than the SDK's three default tool steps. This is a ceiling, not extra
+        # inference scheduled for ordinary replies; the native loop still owns it.
+        max_tool_steps=8,
         stt=speech,
         llm=language_model,
         tts=synthesis,

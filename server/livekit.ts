@@ -27,7 +27,7 @@ export async function issueVoiceSession(
   const identity = `worker-${randomUUID()}`;
   const token = new AccessToken(env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, {
     identity,
-    ttl: "5m",
+    ttl: "1h",
     metadata: JSON.stringify({ lang }),
   });
   token.addGrant({

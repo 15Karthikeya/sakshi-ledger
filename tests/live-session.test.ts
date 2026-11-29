@@ -90,6 +90,52 @@ const credentials = () =>
       new Response(JSON.stringify({ url: "ws://localhost", token: "test" })),
   );
 describe("Voice-Starter lifecycle adapted for Sakshi", () => {
+  it("mutes capture without ending text connectivity or claiming to listen", async () => {
+    credentials();
+    const c = callbacks(), voice = new VoiceSession(c);
+    await voice.start("en-IN");
+    await voice.setMicrophone(false);
+    expect(voice.microphoneEnabled).toBe(false);
+    expect(c.ended).not.toHaveBeenCalled();
+    await voice.sendText("How much is pending?", "stable-input");
+    expect(fake.rooms[0].localParticipant.performRpc).toHaveBeenCalledWith(expect.objectContaining({
+      method: "voice.text", payload: JSON.stringify({ text: "How much is pending?", id: "stable-input" }),
+    }));
+    await voice.setMicrophone(true);
+    expect(voice.microphoneEnabled).toBe(true);
+    voice.close();
+  });
+  it("reports a silent text-only session as idle and cannot publish without an upgrade", async () => {
+    credentials();
+    const c = callbacks(), voice = new VoiceSession(c);
+    await voice.start("en-IN", true, false);
+    expect(c.state).toHaveBeenLastCalledWith("idle");
+    expect(voice.supportsMicrophone).toBe(false);
+    await expect(voice.setMicrophone(true)).rejects.toThrow();
+    expect(fake.mic).not.toHaveBeenCalled();
+    voice.close();
+  });
+  it("drops late caption fragments after another user turn is admitted", async () => {
+    credentials();
+    const c = callbacks(), voice = new VoiceSession(c);
+    await voice.start("en-IN", true, false);
+    let resume!: () => void;
+    const reader = {
+      info: { id: "old-stream" },
+      async *[Symbol.asyncIterator]() {
+        yield "old";
+        await new Promise<void>(resolve => { resume = resolve; });
+        yield " obsolete";
+      },
+    };
+    const reading = fake.rooms[0].events.get("transcript")(reader, { identity: "agent" });
+    await vi.waitFor(() => expect(c.message).toHaveBeenCalledWith("old-stream", "assistant", "old"));
+    await fake.rooms[0].methods.get("sakshi.notebook")({ callerIdentity: "agent",
+      payload: JSON.stringify({ action: "turn", turnId: "new-turn", text: "actually 600" }) });
+    resume(); await reading;
+    expect(c.message).toHaveBeenCalledTimes(1);
+    voice.close();
+  });
   it("binds one agent and rejects other participants from notebook RPC", async () => {
     credentials();
     const c = callbacks(),

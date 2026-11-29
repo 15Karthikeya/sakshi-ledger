@@ -30,6 +30,7 @@ export interface EngineCallbacks {
   state: (state: VoiceState) => void;
   ended: () => void;
   userStarted?: () => void;
+  microphone?: (enabled: boolean) => void;
 }
 let active: VoiceSession | undefined;
 export function activeVoiceSession() {
@@ -37,6 +38,13 @@ export function activeVoiceSession() {
 }
 export class VoiceSession {
   private userSpeaking = false;
+  private micEnabled = false;
+  private micChanging?: Promise<void>;
+  private publishAllowed = false;
+  private outputAllowed = true;
+  get microphoneEnabled() { return this.micEnabled; }
+  get supportsMicrophone() { return this.publishAllowed; }
+  get supportsAudioOutput() { return this.outputAllowed; }
   private readbackWaiter?: {
     resolve: () => void;
     reject: (error: Error) => void;
@@ -52,6 +60,8 @@ export class VoiceSession {
   private agent?: RemoteParticipant;
   private audio = new Set<HTMLMediaElement>();
   private revision = new Map<string, number>();
+  private responseGeneration = 0;
+  private lastTurn?: string;
   private controller = new AbortController();
   constructor(private callbacks: EngineCallbacks) {}
   private current(agent?: RemoteParticipant) {
@@ -65,6 +75,8 @@ export class VoiceSession {
     const lease = textOnly ? undefined : microphoneLease.acquire();
     if (!textOnly && !lease) throw new Error("Microphone busy");
     active = this;
+    this.publishAllowed = !textOnly;
+    this.outputAllowed = audio;
     this.lease = lease ?? undefined;
     this.callbacks.state("connecting");
     try {
@@ -104,9 +116,12 @@ export class VoiceSession {
         }
         if (!this.current(participant) || data.payload.length > 15000)
           throw new RpcError(2001, "Notebook access denied");
-        const result = JSON.stringify(
-          await this.callbacks.notebook(JSON.parse(data.payload)),
-        );
+        const value = JSON.parse(data.payload);
+        if (value.action === "turn" && value.turnId !== this.lastTurn) {
+          this.lastTurn = value.turnId;
+          this.responseGeneration++;
+        }
+        const result = JSON.stringify(await this.callbacks.notebook(value));
         if (this.closed || new TextEncoder().encode(result).byteLength > 15000)
           throw new RpcError(2002, "Notebook response unavailable");
         return result;
@@ -116,11 +131,12 @@ export class VoiceSession {
         async (reader, info) => {
           const participant = room.remoteParticipants.get(info.identity);
           if (!this.current(participant)) return;
+          const generation = this.responseGeneration;
           let text = "";
           for await (const chunk of reader) {
             text += chunk;
             if (text.length > 8000) return;
-            if (this.current(participant) && text.trim())
+            if (this.current(participant) && generation === this.responseGeneration && text.trim())
               this.callbacks.message(reader.info.id, "assistant", text);
           }
         },
@@ -171,16 +187,15 @@ export class VoiceSession {
           this.readbackWaiter = undefined;
           wait.resolve();
         }
-        this.callbacks.state(
-          deriveVoiceState({
+        const derived = deriveVoiceState({
             connection: room.state,
             agent: state,
             command: "idle",
             error: null,
             interrupted: false,
             executing: false,
-          }),
-        );
+          });
+        this.callbacks.state(derived === "listening" && !this.micEnabled ? "idle" : derived);
       };
       room.on(RoomEvent.ParticipantConnected, bind);
       room.on(RoomEvent.ParticipantDisconnected, bind);
@@ -234,9 +249,7 @@ export class VoiceSession {
       if (audio) await room.startAudio();
       if (!textOnly) {
         if (this.closed) return;
-        await room.localParticipant.setMicrophoneEnabled(true);
-        if (this.closed)
-          await room.localParticipant.setMicrophoneEnabled(false);
+        await this.setMicrophone(true);
       }
       bind();
     } catch (error) {
@@ -259,12 +272,43 @@ export class VoiceSession {
     if (this.closed) throw new Error("Voice session ended");
     return result;
   }
-  async sendText(text: string) {
+  async sendText(text: string, id = crypto.randomUUID()) {
     if (!text.trim() || text.length > 1000) throw new Error("Invalid input");
     const result = JSON.parse(
-      await this.rpc("voice.text", JSON.stringify({ text })),
+      await this.rpc("voice.text", JSON.stringify({ text, id })),
     );
     if (!result.accepted) throw new Error("Text was not accepted");
+  }
+  async setMicrophone(enabled: boolean): Promise<void> {
+    if (this.micChanging) { await this.micChanging; return this.setMicrophone(enabled); }
+    if (this.closed || !this.room || (enabled && !this.publishAllowed)) throw new Error("Reconnect to enable speech input");
+    if (enabled === this.micEnabled) return;
+    if (enabled && !this.lease) {
+      this.lease = microphoneLease.acquire() ?? undefined;
+      if (!this.lease) throw new Error("Microphone busy");
+    }
+    const room = this.room;
+    this.micChanging = (async () => {
+      try {
+        await room.localParticipant.setMicrophoneEnabled(enabled);
+        this.micEnabled = enabled && !this.closed;
+        if (this.closed) await room.localParticipant.setMicrophoneEnabled(false);
+        this.callbacks.microphone?.(this.micEnabled);
+        if (!this.micEnabled && ["listening", "idle"].includes(this.agent?.attributes["lk.agent.state"] ?? "idle")) this.callbacks.state("idle");
+      } finally {
+        if (!this.micEnabled && this.lease) {
+          microphoneLease.release(this.lease);
+          this.lease = undefined;
+        }
+        this.micChanging = undefined;
+      }
+    })();
+    return this.micChanging;
+  }
+  async setOutput(enabled: boolean) {
+    if (enabled && !this.outputAllowed) throw new Error("Reconnect to enable spoken replies");
+    await this.rpc("voice.output", JSON.stringify({ enabled }));
+    if (enabled) await this.room?.startAudio();
   }
   async readback(text: string, first?: () => void) {
     if (this.readbackWaiter) throw new Error("Readback already playing");
@@ -316,6 +360,8 @@ export class VoiceSession {
     }
     if (active === this) active = undefined;
     this.controller.abort();
+    this.micEnabled = false;
+    this.callbacks.microphone?.(false);
     this.lease?.abort();
     void this.room?.disconnect().catch(() => undefined);
     this.audio.forEach((el) => {
@@ -323,7 +369,7 @@ export class VoiceSession {
       el.remove();
     });
     this.audio.clear();
-    if (this.lease && !this.starting) microphoneLease.release(this.lease);
+    if (this.lease && !this.starting && !this.micChanging) microphoneLease.release(this.lease);
     this.callbacks.ended();
   }
 }

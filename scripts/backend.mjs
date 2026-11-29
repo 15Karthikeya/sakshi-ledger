@@ -76,7 +76,7 @@ for (const name of ["SIGINT", "SIGTERM"])
 
 async function main() {
   release = lock("backend");
-  const env = configuration();
+  const env = configuration({ strictVoice: false });
   state.enabled = env.LIVEKIT_ENABLED === "true";
   if (await portOpen(env.PORT))
     throw new Error(
@@ -122,6 +122,7 @@ async function main() {
   }
 
   try {
+    if (env.SAKSHI_VOICE_CONFIGURATION_ERROR) throw new Error("invalid_voice_configuration");
     state.media.status = "starting";
     state.worker.status = "starting";
     update("starting_internal_services");
@@ -139,6 +140,7 @@ async function main() {
     } catch {
       throw new Error("invalid_voice_configuration");
     }
+    if (report.failure === "missing_credentials") throw new Error("missing_llm_credentials");
     if (
       !report.stages ||
       ![

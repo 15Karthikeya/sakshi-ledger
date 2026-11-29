@@ -60,7 +60,7 @@ export default function App() {
   );
   const [online, setOnline] = useState(navigator.onLine);
   const t = ui(lang);
-  const [livekit, setLivekit] = useState(false);
+  const [readiness, setReadiness] = useState({ text: false, speech: false, audio: false, reason: "" });
   const [records, setRecords] = useState<{
     session: ReturnType<typeof createSession>;
     employers: Employer[];
@@ -83,7 +83,8 @@ export default function App() {
   const currentSession = useRef(session),
     refreshId = useRef(0);
   currentSession.current = session;
-  const kit = useMemo(() => createVoiceKit(livekit), [livekit]);
+  // Discovery must never recreate playback and tear down an active conversation.
+  const kit = useMemo(() => createVoiceKit(true), []);
   const metrics = useMemo(() => new VoiceMetricsCollector(), []);
 
   const refresh = useCallback(async () => {
@@ -124,11 +125,13 @@ export default function App() {
         .then((r) => r.json())
         .then((j) => {
           if (!controller.signal.aborted) {
-            setLivekit(!!j.livekit);
+            setReadiness({ text: !!j.voice?.textReady, speech: !!j.voice?.speechReady,
+              audio: !!j.voice?.textReady && !!j.voice?.providersConfigured?.tts,
+              reason: typeof j.voice?.reason === "string" ? j.voice.reason : "" });
           }
         })
         .catch(() => {
-          if (!controller.signal.aborted) setLivekit(false);
+          if (!controller.signal.aborted) setReadiness({ text: false, speech: false, audio: false, reason: "backend_unreachable" });
         })
         .finally(() => {
           checking = false;
@@ -287,7 +290,7 @@ export default function App() {
                 </label>
               </div>
             )}
-            {(tab === "speak" || tab === "settings") && (
+            <div hidden={tab !== "speak" && tab !== "settings"}>
               <Speak
                 {...shared}
                 settings={tab === "settings"}
@@ -307,13 +310,16 @@ export default function App() {
                   setStatementFor(id);
                   setStatementPeriod(period);
                 }}
-                livekit={livekit}
+                textReady={readiness.text}
+                speechReady={readiness.speech}
+                audioReady={readiness.audio}
+                readinessReason={readiness.reason}
                 setWorkerName={(n) => {
                   setWorkerName(n);
                   savePreference("sakshi.name", n);
                 }}
               />
-            )}
+            </div>
             {tab === "ledger" && (
               <Ledger {...shared} initialTransaction={ledgerTransaction} />
             )}

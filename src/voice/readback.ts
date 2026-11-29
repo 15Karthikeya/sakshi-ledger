@@ -18,7 +18,8 @@ export class RuntimeReadback implements SpeechSynthesisProvider {
     let voice = activeVoiceSession();
     if (!voice) {
       voice = new VoiceSession({
-        notebook: async () => ({ error: "Readback only" }),
+        notebook: async (value) => (value as { action?: string })?.action === "history"
+          ? { messages: [] } : { accepted: true },
         message: () => {},
         state: () => {},
         ended: () => {},

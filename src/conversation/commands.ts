@@ -1,14 +1,31 @@
-/** Transport-neutral proposals. No proposal can authorize a database write. */
+/** Typed model requests. Device-owned user-turn/review capabilities guard writes. */
 export const operations = [
   "prepare_entry",
   "revise_entry",
   "query_balance",
   "generate_statement",
   "request_clarification",
+  "review_entry",
+  "respond_to_review",
+  "cancel_entry",
+  "resume_entry",
+  "inspect_history",
+  "reverse_entry",
 ] as const;
 export type Operation = (typeof operations)[number];
 export interface Command {
   operation: Operation;
+  draftId?: string;
+  revision?: number;
+  reviewId?: string;
+  evidence?: string;
+  decision?: "approve" | "reject";
+  recordId?: string;
+  clear?: ("earned" | "received" | "employer" | "work")[];
+  duplicateDecision?: "another" | "replace";
+  offset?: number;
+  limit?: number;
+  newTask?: boolean;
   employerId?: string;
   employerName?: string;
   earned?: string;
@@ -25,6 +42,8 @@ export interface Command {
     "employer" | "amount" | "kind" | "date" | "ambiguous" | "unsupported";
 }
 const properties = {
+  draftId: {}, revision: {}, reviewId: {}, evidence: {}, decision: {},
+  recordId: {}, clear: {}, duplicateDecision: {}, offset: {}, limit: {}, newTask: {},
   metric: {
     type: "string",
     enum: ["balance", "received", "earned"],
@@ -100,11 +119,24 @@ export function validateCommand(value: unknown): Command {
   const command = value as Record<string, unknown>;
   if (!operations.includes(command.operation as Operation))
     throw new Error("Unknown operation");
+  const controls: Partial<Record<Operation, string[]>> = {
+    respond_to_review: ["operation", "draftId", "revision", "reviewId", "evidence", "decision"],
+    cancel_entry: ["operation", "draftId", "revision"],
+    resume_entry: ["operation", "draftId", "revision"],
+  };
+  const only = controls[command.operation as Operation];
+  if (only && Object.keys(command).some(k => !only.includes(k))) throw new Error("Fields conflict with the requested action");
   for (const [key, item] of Object.entries(command)) {
     if (key === "operation") continue;
     if (!Object.hasOwn(properties, key))
       throw new Error("Unexpected command field");
-    if (key === "employerIds") {
+    if (key === "offset" || key === "limit") {
+      if (!Number.isSafeInteger(item) || (item as number) < (key === "offset" ? 0 : 1) || (item as number) > (key === "offset" ? 100000 : 50) || command.operation !== "inspect_history") throw new Error("Invalid history page");
+    } else if (key === "revision") {
+      if (!Number.isSafeInteger(item) || (item as number) < 1) throw new Error("Invalid revision");
+    } else if (key === "clear") {
+      if (!Array.isArray(item) || item.length > 4 || item.some(k => !["earned", "received", "employer", "work"].includes(k))) throw new Error("Invalid clear fields");
+    } else if (key === "employerIds") {
       if (
         !Array.isArray(item) ||
         !item.length ||
@@ -113,12 +145,12 @@ export function validateCommand(value: unknown): Command {
         new Set(item).size !== item.length
       )
         throw new Error("Invalid employers");
-    } else if (key === "week") {
+    } else if (key === "week" || key === "newTask") {
       if (typeof item !== "boolean") throw new Error("Invalid week");
     } else if (
       typeof item !== "string" ||
       !item.trim() ||
-      item.length > (key === "work" ? 160 : 100)
+      item.length > (key === "evidence" ? 1000 : key === "work" ? 160 : 100)
     )
       throw new Error("Invalid field");
   }
@@ -126,6 +158,8 @@ export function validateCommand(value: unknown): Command {
     if (command[key] !== undefined) decimalPaise(command[key] as string);
   if (command.employerId && command.employerName)
     throw new Error("Conflicting employer");
+  if (command.decision && !["approve", "reject"].includes(command.decision as string)) throw new Error("Invalid decision");
+  if (command.duplicateDecision && !["another", "replace"].includes(command.duplicateDecision as string)) throw new Error("Invalid duplicate decision");
   if (command.employerIds && (command.employerId || command.employerName))
     throw new Error("Conflicting employers");
   if (
@@ -146,7 +180,7 @@ export function validateCommand(value: unknown): Command {
     throw new Error("Reversed range");
   if (
     (command.from || command.to || command.metric || command.employerIds) &&
-    !["query_balance", "generate_statement"].includes(
+    !["query_balance", "generate_statement", "inspect_history"].includes(
       command.operation as string,
     )
   )

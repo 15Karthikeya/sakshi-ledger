@@ -1,0 +1,160 @@
+# Sakshi conversation boundaries
+
+Implementation on `redesign/stitch-frontend`. This is source documentation;
+runtime correctness, multilingual quality and latency have **not** been verified.
+
+## Flow
+
+Consented speech follows STT → native AgentSession LLM/tool loop → notebook tools
+→ native response/TTS. Consented typing enters that same session directly, without
+STT. There is no classifier, parallel model request, phrase router or online parser.
+The managed API/Python/local LiveKit startup remains unchanged in structure:
+`npm run dev` and `npm run backend`, with `npm run setup` when preparation is needed.
+Root `.env` remains the configuration source; credentials remain server-side.
+
+The three important boundaries are:
+
+- `voice-runtime/app/main.py` and `services/notebook.py`: trusted user admission,
+  native history, linked-participant RPC, state snapshots, recovery and idle cleanup.
+- `src/conversation/notebookGateway.ts`: separate user-turn and model-proposal
+  envelopes, cancellation generations, bounded disclosure and retry deduplication.
+- `src/conversation/notebookState.ts`: device-owned draft/task state, review
+  capabilities, exact financial queries and deterministic ledger authorization.
+
+`ConversationController` and the deterministic parser are retained for explicitly
+labelled offline compatibility. Their old online preflight/proposal paths are
+removed. Offline vocabulary is limited; it is not represented as equivalent to an
+LLM. A failed online request never silently switches into local interpretation.
+
+## Logical conversation versus transport
+
+Connectivity, microphone capture and audio output are independent. Muting disables
+capture without ending text connectivity. Typing interrupts obsolete native replies.
+Text-only credentials cannot publish a microphone: an explicitly requested upgrade
+uses a new native room, rehydrates the logical conversation, and leaves the device's
+financial state in place. No microphone is activated by typing or recovery.
+
+Discovery health affects new connection readiness, not ownership of an active
+session. The voice kit is stable across health polls. Speak remains mounted during
+navigation; manual disclosure and unsent text survive tab changes. Hidden documents
+mute the microphone rather than discarding the conversation. Language/practice
+changes still close the old transport to avoid mixing languages or notebooks.
+
+LiveKit handles transient transport reconnection. If a room/worker ends, the next
+explicit retry reconnects and restores context; there is no automatic microphone
+restart or loop creating replacement workers. Failed sends retain their text and
+stable input ID. Already admitted IDs are acknowledged without duplicate work;
+an unanswered final user input can be resumed after recovery.
+
+## Memory
+
+The browser's logical notebook session keeps the most recent twenty user turns and
+their assistant responses, bounded to 160 messages and 2,000 characters per memory
+message. It is independent of the visible 60-message chat window. The native active
+history is bounded to 160 items; tool-heavy turns may consume more items than ordinary
+conversation. Original native assistant item IDs and interruption flags are retained.
+Older tool call/output pairs are compacted while retaining conversational messages
+from recent turns and the latest four turns' tool details. The native tool-step
+ceiling is eight: original-record lookup plus revision and review can exceed the
+SDK's default three steps. It adds no mandatory inference to simple replies.
+Recovery pages history within RPC byte limits and uses native ChatContext messages.
+There is no transcript database, vector service or extra summarization inference.
+
+Longer-lived structured context retains draft identities/revisions, unfinished
+tasks, missing fields, the recent employer reference and previous query scope.
+Each admitted turn replaces the old device-state checkpoint rather than accumulating
+contradictory state instructions. Employer lists and explicitly requested record
+history are paged. Current balances always come from ledger queries, never memory.
+
+State is in memory for the current application session. A full page reload loses
+unsaved drafts/conversation, while existing IndexedDB records remain durable.
+There is a maximum of sixteen unfinished drafts. Terminal draft metadata is bounded.
+
+## Drafts and authorization
+
+One draft has one stable ID and a monotonically increasing revision. Repeating a
+full sentence to supply missing information must use `revise_entry`; it updates all
+changed fields together. No-op updates preserve the revision. A second unfinished
+intention requires explicit `newTask`; the default cannot accidentally create a
+second incomplete card. The model may resume/cancel tasks by ID/revision. Clearing
+an incorrectly recognized payment is a typed field operation, not a negation regex.
+
+`review_entry` first checks missing/ambiguous information and possible duplicates,
+then returns the final localized financial review and a device-generated review ID.
+Creating a newly named employer is included in that final authorization, rather
+than requiring an extra name-confirmation exchange. It is not persisted beforehand.
+
+The LLM interprets a natural response with `respond_to_review`. That request is not
+an unrestricted save command. The device requires:
+
+1. A review offered before the current actual SDK/client user turn.
+2. The exact draft ID, revision and one-use review ID.
+3. Evidence equal to the entire captured user input, not a selected approval word.
+4. A review no older than two minutes and no intervening query, correction,
+   malformed proposal, cancellation, superseding input or connection reset.
+5. An unchanged ledger snapshot under the existing exclusive-write lock.
+
+The on-screen Save control supplies explicit user authorization through the same
+revision, freshness, ledger and idempotency checks. Read-only queries need no review.
+Unknown/duplicate records require a focused decision before a final review.
+Corrections/reversals reference actual original record IDs and remain append-only.
+Decimal-to-paise conversion, overflow/date validation, duplicate checks, IndexedDB
+transactions and durable command IDs remain deterministic.
+
+Meaning cannot be mathematically inferred from a transcript without interpretation:
+the configured LLM is trusted to interpret the user's full response, including
+negation, mixed languages and ambiguity. The device enforces provenance/scope, not
+a dictionary of approval phrases. Model errors and STT errors remain possible;
+the explicit review and Save button provide a visible alternative. Natural-language
+authorization therefore needs adversarial multilingual evaluation before release.
+
+## Interruption and uncertain writes
+
+Tool requests carry the originating turn ID rather than inheriting whichever turn
+happens to be current when a delayed call executes. New admission aborts older
+cancellable proposals, and device generation checks run after asynchronous reads
+and before draft mutation. Streaming captions update in place; an older response
+generation cannot continue appending after a newer turn is admitted.
+
+Native streaming, VAD, endpointing, false-interruption handling, speech cancellation,
+audio buffering, playback, model factories and provider fallbacks remain in use.
+No alternative audio engine or inference loop was added.
+
+After an authorized ledger write crosses its commit boundary, capture interruption
+does not roll it back. It completes with the stable draft command ID. Recovery
+reconciles that ID against actual records before presenting state. An RPC timeout
+does not mean cancelled or saved; the tool reports an unconfirmed outcome and must
+inspect current state. Delete-all waits for previously admitted writes to settle.
+
+## UI behavior
+
+The Stitch appearance is preserved. The first interaction expands the panel;
+manual collapse is respected until the user opens it. Streaming does not reset the
+user's scroll position; near-bottom following and jump-to-latest remain available.
+Typing stays editable while thinking/speaking. An RPC admission acknowledgement,
+not a click, clears the matching composer text. Later edits are not cleared by an
+older acknowledgement. Microphone controls represent capture separately from
+connected, ready, thinking, speaking, interrupted, reconnecting and unavailable.
+Text-only connectivity never claims to be listening.
+
+## Deferred verification
+
+No tests, builds, linting, type checking, browser automation, startup runs or live
+provider calls were executed for this phase. Existing tests were retained; old
+confirmation/turn contract assertions were updated and new state regression cases
+were added. Their presence does not establish that they pass.
+
+The later authorized verification phase must cover:
+
+- Existing domain, storage, offline, statement/PDF, localization and practice suites.
+- Gateway/state tests for revisions, full-sentence corrections, stale approval,
+  duplicate decisions, current balances, append-only correction/reversal and races.
+- Native mocked RPC/session tests, transport upgrade, mute/unmute, lost-ack retries,
+  reconnection, idle expiry, health polling and teardown without microphone leaks.
+- Browser keyboard/mobile flows, scrolling during streaming, navigation disclosure,
+  text preservation, accessible controls and explicit offline switching.
+- Consented Sarvam/Groq and alternative provider end-to-end sessions: Telugu,
+  Hindi, English, Romanized input, code-switching, ambiguous approvals, denied
+  payments, interruptions, provider failures and actual measured audio latency.
+
+No production-readiness or multilingual-accuracy claim should precede those checks.
