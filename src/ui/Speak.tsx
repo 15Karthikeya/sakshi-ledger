@@ -7,18 +7,23 @@ import {
   AudioLines,
   ArrowDownLeft,
   Plus,
+  ChevronRight,
 } from "lucide-react";
 import {
   useEffect,
+  useLayoutEffect,
+  useSyncExternalStore,
   useMemo,
   useRef,
   useState,
   type Dispatch,
   type SetStateAction,
 } from "react";
+import { useConversationScroll } from "./useConversationScroll";
 import type { DraftView, Reply } from "../conversation/controller";
 import { summarize } from "../domain/ledger";
 import { formatINR } from "../domain/money";
+import { StatusBadge, SummaryCard } from "./primitives";
 import { ui, workLabel } from "../i18n/ui";
 import { IndexedDbRepository } from "../storage/repository";
 import type { Tab } from "./App";
@@ -34,11 +39,16 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
+  turnId?: string;
+  order?: number;
+  interrupted?: boolean;
 }
 interface Props extends Shared {
+  openTransaction: (id: string) => void;
   messages: ChatMessage[];
   setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
   settings: boolean;
+  active: boolean;
   mode: Mode;
   setMode: (m: Mode) => void;
   setTab: (t: Tab) => void;
@@ -46,9 +56,10 @@ interface Props extends Shared {
     id?: string,
     period?: { from?: string; to?: string },
   ) => void;
-  sarvam: boolean;
-  llm: boolean;
-  livekit: boolean;
+  textReady: boolean;
+  speechReady: boolean;
+  audioReady: boolean;
+  readinessReason: string;
   setWorkerName: (n: string) => void;
 }
 type CaptureStage = "idle" | "permission" | "listening" | "transcribing";
@@ -58,21 +69,21 @@ export default function Speak(p: Props) {
   const chatRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [following, setFollowing] = useState(true);
-  const [reply, setReply] = useState<Reply | null>(null);
-  // A manual close survives transcription, the reply and playback of this turn.
-  // Only a fresh capture/session or a new typed submission opens it again.
+  const [localReply, setReply] = useState<Reply | null>(null);
+  const notebook = session.controller.online;
+  const notebookOwner = useRef(notebook);
+  notebookOwner.current = notebook;
+  useSyncExternalStore(notebook.subscribe, notebook.snapshot);
+  const [onlineUsed, setOnlineUsed] = useState(false);
+  // Manual disclosure belongs to the user across subsequent voice/text turns.
   const manuallyClosed = useRef(false);
   const openNewTurn = () => {
-    manuallyClosed.current = false;
-    setExpanded(true);
+    if (!manuallyClosed.current) setExpanded(true);
   };
   const [stage, setStage] = useState<CaptureStage>("idle");
   const [speaking, setSpeaking] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (following && chatRef.current)
-      chatRef.current.scrollTop = chatRef.current.scrollHeight;
-  }, [p.messages, reply, busy, p.settings, following, expanded]);
+  const onConversationScroll = useConversationScroll(chatRef, following, setFollowing);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState("");
   const [consent, setConsent] = useState<number | null>(null);
@@ -83,10 +94,21 @@ export default function Speak(p: Props) {
   );
   const interpretation = useRef<AbortController | null>(null);
   const liveSession = useRef<VoiceSession | null>(null);
-  const runtimeUnavailableUntil = useRef(0);
   const gateway = useRef<NotebookGateway | null>(null);
   const liveRequest = useRef<AbortController | null>(null);
   const [live, setLive] = useState(false);
+  const [micEnabled, setMicEnabled] = useState(false);
+  const [engineState, setEngineState] = useState<import("../voice/starter/state").VoiceState>("idle");
+  const [sending, setSending] = useState(false);
+  const [offlineMode, setOfflineMode] = useState(false);
+  const reply = onlineUsed && !offlineMode ? notebook.currentReply() ?? null : localReply;
+  const recovery = onlineUsed && !offlineMode ? notebook.recoveryAction(live) : undefined;
+  const activeScreen = useRef(p.active && !p.settings);
+  activeScreen.current = p.active && !p.settings;
+  const reviewCard = useRef<HTMLDivElement>(null);
+  const pendingText = useRef<{ id: string; text: string }>();
+  const financialAction = useRef(false);
+  const liveStart = useRef<Promise<void> | null>(null);
   const [liveConsent, setLiveConsent] = useState(false);
   const [liveReady, setLiveReady] = useState(false);
   const [meterVisible, setMeterVisible] = useState(false);
@@ -97,6 +119,28 @@ export default function Speak(p: Props) {
   const capture = useRef<AbortController | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
+  useLayoutEffect(() => {
+    liveSession.current?.allowCapture(p.active && !p.settings && !document.hidden);
+    if (!p.active || p.settings) cancelCapture();
+  }, [p.active, p.settings]);
+  useEffect(() => {
+    if (!p.active || p.settings || !expanded || !reply?.review || reply.review.status !== "prepared") return;
+    const card = reviewCard.current;
+    if (!card || typeof IntersectionObserver === "undefined") return;
+    const facts = [...card.querySelectorAll<HTMLElement>("[data-review-fact]")];
+    const seen = new Set<Element>();
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => { if (entry.isIntersecting && entry.intersectionRatio >= 0.99) seen.add(entry.target); });
+      if (document.visibilityState === "visible" && facts.length && facts.every(fact => seen.has(fact))) notebook.presentReview(reply.review!.id, reply.review!.revision);
+    }, { root: chatRef.current, threshold: 1 });
+    facts.forEach(fact => observer.observe(fact)); return () => observer.disconnect();
+  }, [p.active, p.settings, expanded, reply?.review?.id, reply?.review?.status, notebook]);
+  useEffect(() => {
+    const expiresAt = reply?.review?.expiresAt;
+    if (!expiresAt || !["prepared", "awaiting_authorization"].includes(reply?.review?.status ?? "")) return;
+    const timer = setTimeout(() => notebook.expireReviews(), Math.max(0, expiresAt - Date.now()) + 5);
+    return () => clearTimeout(timer);
+  }, [reply?.review?.expiresAt, reply?.review?.status, notebook]);
   function stopLive() {
     gateway.current?.close();
     gateway.current = null;
@@ -105,6 +149,9 @@ export default function Speak(p: Props) {
     liveSession.current?.close();
     liveSession.current = null;
     setLive(false);
+    setLiveReady(false);
+    setReply(session.controller.online.currentReply() ?? session.controller.reviewCurrent());
+    setMicEnabled(false);
   }
 
   function stopSpeech() {
@@ -139,14 +186,22 @@ export default function Speak(p: Props) {
     };
   }, [session, kit, lang]);
   useEffect(() => {
-    setReply(session.controller.reviewCurrent());
+    setReply(session.controller.online.currentReply() ?? session.controller.reviewCurrent());
   }, [session, lang]);
+  useEffect(() => {
+    // Practice and real notebooks must not share a pending submission.
+    pendingText.current = undefined;
+    financialAction.current = false;
+    setSending(false);
+    setTyped("");
+    setOfflineMode(false); setOnlineUsed(false);
+  }, [session]);
   useEffect(() => {
     const pause = () => {
       if (document.hidden) {
         cancelCapture();
         interpretation.current?.abort();
-        stopLive();
+        liveSession.current?.allowCapture(false);
         stopSpeech();
       }
     };
@@ -192,29 +247,40 @@ export default function Speak(p: Props) {
     endedAt?: number,
     remote?: AbortSignal,
     fromCapture = false,
-  ): Promise<Reply | undefined> {
-    if (processing.current) return;
-    const generationAtStart = token.current;
-    if (
-      !fromCapture &&
-      !remote &&
-      p.livekit &&
-      Date.now() >= runtimeUnavailableUntil.current &&
-      cloudUnderstandingAllowed() &&
-      !liveSession.current
-    )
-      await startLive(true);
-    if (generationAtStart !== token.current || document.hidden) return;
-    if (!fromCapture && !remote && liveSession.current) {
+    resumeId?: string,
+  ): Promise<boolean> {
+    const onlineRequested = !offlineMode && (cloudUnderstandingAllowed() || !!liveSession.current);
+    if (onlineRequested) {
       openNewTurn();
       setError("");
+      setOnlineUsed(true);
+      const pending = resumeId ? { id: resumeId, text } : pendingText.current?.text === text ? pendingText.current : { id: crypto.randomUUID(), text };
+      notebook.submit(pending.id, text);
+      pendingText.current = pending;
+      setSending(true);
       try {
-        await liveSession.current.sendText(text);
+        if (!liveSession.current) {
+          if (!p.textReady) throw new Error("Model unavailable");
+          await startLive(true);
+        } else if (liveStart.current) await liveStart.current;
+        const voice = liveSession.current;
+        if (!voice) throw new Error("Conversation unavailable");
+        stopSpeech();
+        await voice.sendText(text, pending.id, !!resumeId);
+        if (notebookOwner.current !== notebook) return false;
+        if (pendingText.current === pending) pendingText.current = undefined;
+        return true;
       } catch {
-        setError(t("Live voice failed"));
-      }
-      return;
+        notebook.failedSend(pending.id);
+        if (notebookOwner.current !== notebook) return false;
+        setError(t(!p.textReady && !liveSession.current
+          ? p.readinessReason === "setup_required" ? "Assistance setup needed" : "Assistance not ready"
+          : "Conversation send failed"));
+        return false;
+      } finally { if (notebookOwner.current === notebook) setSending(false); }
     }
+    if (processing.current) return false;
+    if (document.hidden) return false;
     processing.current = true;
     if (!fromCapture && !remote) openNewTurn();
     if (!remote) stopLive();
@@ -231,7 +297,6 @@ export default function Speak(p: Props) {
           { id: crypto.randomUUID(), role: "user" as const, text },
         ].slice(-60),
       );
-      setFollowing(true);
       setError("");
       metrics.mark("process");
       const start = performance.now();
@@ -244,7 +309,7 @@ export default function Speak(p: Props) {
       if (!result.ignored) metrics.record("intent", performance.now() - start);
       // Refresh even if the screen/language changed after an authorized write.
       await p.refresh();
-      if (result.ignored || my !== token.current) return;
+      if (result.ignored || my !== token.current) return false;
       setReply(result);
       if (result.say)
         p.setMessages((rows) =>
@@ -270,9 +335,10 @@ export default function Speak(p: Props) {
         (result.balances && !result.expectsAnswer)
       )
         metrics.record("taskTime", metrics.since("task"));
-      return result;
+      return true;
     } catch {
       if (my === token.current) setError(t("Save error"));
+      return false;
     } finally {
       processing.current = false;
       interpretation.current = null;
@@ -430,8 +496,10 @@ export default function Speak(p: Props) {
     stopSpeech();
     token.current++;
     try {
+      await session.controller.online.settle();
       await new IndexedDbRepository().clearAll();
       session.controller.cancel();
+      session.controller.online.reset();
       try {
         localStorage.removeItem("sakshi.micConsent");
         localStorage.removeItem("sakshi.micConsent.sarvam");
@@ -458,13 +526,31 @@ export default function Speak(p: Props) {
     }
   }
 
-  async function startLive(textOnly = false) {
+  async function startLive(textOnly = false, audioRequested = p.audioReady && (!textOnly || cloudReadbackAllowed())): Promise<void> {
+    // Serialize upgrades, but re-evaluate the requested capabilities afterwards.
+    if (liveStart.current) await liveStart.current;
+    const task = connectLive(textOnly, audioRequested);
+    liveStart.current = task;
+    void task.finally(() => { if (liveStart.current === task) liveStart.current = null; }).catch(() => undefined);
+    return task;
+  }
+  async function connectLive(textOnly: boolean, audioRequested: boolean) {
+    if (liveSession.current) {
+      const needsOutputUpgrade = audioRequested && !liveSession.current.supportsAudioOutput;
+      if (textOnly && !needsOutputUpgrade) return;
+      if (!textOnly && !needsOutputUpgrade && liveSession.current.supportsMicrophone) {
+        await liveSession.current.setMicrophone(true);
+        return;
+      }
+      // Text-only credentials cannot publish a microphone. Native transport
+      // changes; logical history and device-owned drafts survive the transition.
+      stopLive();
+    }
     if (liveRequest.current) return;
     const request = new AbortController();
     liveRequest.current = request;
     setLiveConsent(false);
     setLiveReady(false);
-    p.setTab("speak");
     cancelCapture();
     stopSpeech();
     setError("");
@@ -472,17 +558,23 @@ export default function Speak(p: Props) {
     setLive(true);
     try {
       const { VoiceSession } = await import("../voice/session");
-      if (request.signal.aborted || document.hidden) return;
-      const append = (id: string, role: "user" | "assistant", text: string) => {
+      if (request.signal.aborted || document.hidden) {
+        if (liveRequest.current === request) stopLive();
+        return;
+      }
+      const append = (id: string, role: "user" | "assistant", text: string, provenance?: { turnId: string; interrupted?: boolean }) => {
         if (request.signal.aborted) return;
-        p.setMessages((rows) =>
-          [...rows.filter((row) => row.id !== id), { id, role, text }].slice(
-            -60,
-          ),
-        );
-        setFollowing(true);
+        const turnId = provenance?.turnId ?? (role === "user" ? id : undefined);
+        const order = notebook.turns().find(turn => turn.id === turnId)?.order;
+        const message: ChatMessage = { id: role === "assistant" && turnId ? `reply:${turnId}` : id,
+          role, text, turnId, order: order === undefined ? undefined : order * 2 + (role === "assistant" ? 1 : 0), interrupted: provenance?.interrupted };
+        p.setMessages(rows => {
+          const index = rows.findIndex(row => row.id === message.id);
+          const next = [...rows]; if (index < 0) next.push(message); else next[index] = message;
+          return next.sort((a, b) => (a.order ?? -1) - (b.order ?? -1)).slice(-60);
+        });
       };
-      const notebook = new NotebookGateway(
+      const linkedNotebook = new NotebookGateway(
         session.controller,
         async (result) => {
           await p.refresh();
@@ -498,22 +590,29 @@ export default function Speak(p: Props) {
         },
         (id, text) => append(id, "user", text),
       );
-      gateway.current = notebook;
+      gateway.current = linkedNotebook;
       const voice = new VoiceSession({
-        notebook: (value) => notebook.handle(value),
+        notebook: (value) => linkedNotebook.handle(value),
         message: append,
         state: (state) => {
           if (request.signal.aborted) return;
+          setEngineState(state);
           setSpeaking(state === "speaking");
           setBusy(state === "thinking" || state === "executing");
         },
+        microphone: (enabled) => { if (!request.signal.aborted) setMicEnabled(enabled); },
         userStarted: () => {
-          if (!request.signal.aborted) openNewTurn();
+          if (!request.signal.aborted) { notebook.beginInput(); openNewTurn(); }
         },
         ended: () => {
-          notebook.close();
+          linkedNotebook.close();
           if (liveRequest.current === request) {
             setLive(false);
+            setLiveReady(false);
+            setMicEnabled(false);
+            setEngineState("error");
+            setError(t("Conversation disconnected"));
+            setReply(session.controller.online.currentReply() ?? null);
             setBusy(false);
             setSpeaking(false);
             liveSession.current = null;
@@ -522,17 +621,17 @@ export default function Speak(p: Props) {
         },
       });
       liveSession.current = voice;
-      await voice.start(lang, textOnly, !textOnly || cloudReadbackAllowed());
+      setOnlineUsed(true);
+      voice.allowCapture(activeScreen.current && !document.hidden);
+      await voice.start(lang, textOnly, audioRequested);
       if (request.signal.aborted) voice.close();
-      else setLiveReady(true);
+      else { voice.allowCapture(activeScreen.current && !document.hidden); setLiveReady(true); }
     } catch {
       const canceled = request.signal.aborted;
       if (liveRequest.current === request) stopLive();
       if (!canceled) {
-        runtimeUnavailableUntil.current = Date.now() + 30000;
         setLive(false);
         setError(t("Live voice failed"));
-        if (!textOnly && kit.stt.length) setFallback(0);
       }
     }
   }
@@ -540,7 +639,7 @@ export default function Speak(p: Props) {
   useEffect(() => {
     if (p.settings) {
       cancelCapture();
-      stopLive();
+      void liveSession.current?.setMicrophone(false).catch(() => undefined);
       stopSpeech();
       interpretation.current?.abort();
     }
@@ -603,27 +702,68 @@ export default function Speak(p: Props) {
               ? t("Waiting")
               : live
                 ? liveReady
-                  ? labels.listening
+                  ? micEnabled ? labels.listening : t("Ready")
                   : t("Waiting")
                 : labels.tap;
   const captureActive = stage !== "idle";
   const handleVoiceAction = () => {
-    if (live) stopLive();
-    else if (stage === "transcribing" || stage === "permission")
-      cancelCapture();
-    else if (speaking) stopSpeech();
-    else if (p.livekit && stage === "idle") {
+    if (liveRequest.current && !liveReady) { stopLive(); return; }
+    if (liveSession.current?.microphoneEnabled) {
+      void liveSession.current.setMicrophone(false).catch(() => setError(t("Mic error")));
+      return;
+    }
+    if (stage === "transcribing" || stage === "permission") { cancelCapture(); return; }
+    if (!offlineMode && (p.speechReady || liveSession.current?.supportsMicrophone)) {
       let approved = false;
-      try {
-        approved =
-          localStorage.getItem("sakshi.micConsent.livekit.v1") === "on";
-      } catch {
-        /* consent works for this conversation */
-      }
-      if (approved) void startLive();
+      try { approved = localStorage.getItem("sakshi.micConsent.livekit.v1") === "on"; } catch { /* ask explicitly */ }
+      if (approved) void startLive(false).catch(() => setError(t("Live voice failed")));
       else setLiveConsent(true);
+    } else if (!offlineMode && cloudUnderstandingAllowed()) {
+      setError(t("Speech not ready"));
     } else void listen();
   };
+  async function submitTyped() {
+    const text = typed.trim();
+    if (!text || sending) return;
+    const accepted = await process(text);
+    if (accepted) setTyped(current => current.trim() === text ? "" : current);
+  }
+  async function draftAction(save: boolean) {
+    if (!onlineUsed || offlineMode) { await process(save ? "yes" : "cancel"); return; }
+    const draft = reply?.draft;
+    if (!draft?.id || financialAction.current) return;
+    financialAction.current = true;
+    setSending(true);
+    // Explicit UI authorization has the same revision/ledger checks as spoken approval.
+    try {
+      void liveSession.current?.interrupt().catch(() => undefined);
+      // Invalidation of in-flight tools must not mint a new review. Saving uses
+      // the actual offered review captured before this button was pressed.
+      const result = save ? await session.controller.online.confirmFromUI(draft.id, draft.version)
+        : await session.controller.online.cancelFromUI(draft.id, draft.version);
+      if (notebookOwner.current !== notebook) return;
+      setReply(result); await p.refresh();
+      if (result.say) {
+        const order = notebook.turns().find(turn => turn.id === result.turnId)?.order;
+        const message: ChatMessage = { id: `receipt:${draft.id}`, role: "assistant", text: result.say,
+          turnId: result.turnId, order: order === undefined ? undefined : order * 2 + 1 };
+        p.setMessages(rows => [...rows.filter(row => row.id !== message.id), message]
+          .sort((a, b) => (a.order ?? -1) - (b.order ?? -1)).slice(-60));
+      }
+    } catch { if (notebookOwner.current === notebook) { setError(t("Review again")); await p.refresh(); } }
+    finally { if (notebookOwner.current === notebook) { financialAction.current = false; setSending(false); } }
+  }
+  async function recoverRequest() {
+    if (!recovery || sending) return;
+    if (recovery.kind !== "reconcile") {
+      await process(recovery.request.text, undefined, undefined, false, recovery.request.id);
+      return;
+    }
+    setSending(true);
+    try { await notebook.context(); await p.refresh(); setError(""); }
+    catch { setError(t("Save error")); }
+    finally { setSending(false); }
+  }
 
   useEffect(() => {
     if (!manuallyClosed.current && (captureActive || speaking || live || busy))
@@ -637,7 +777,16 @@ export default function Speak(p: Props) {
         .slice(0, 8),
     [txs],
   );
-  const inputDisabled = busy || stage === "transcribing";
+  const inputDisabled = sending || (busy && !live);
+  const online = onlineUsed && !offlineMode;
+  const draftActions = online ? notebook.actions() : {
+    canSave: reply?.phase === "CONFIRMING", canCancel: reply?.phase === "CONFIRMING", canReview: false, pending: busy,
+  };
+  const displayState = error ? "error" : live && engineState === "reconnecting" ? "reconnecting"
+    : live && engineState === "interrupted" ? "interrupted" : speaking ? "speaking" : busy ? "thinking"
+    : live && !liveReady ? "connecting" : captureActive || micEnabled ? "listening" : "ready";
+  const stateLabel = { error: "Voice unavailable", reconnecting: "Reconnecting", interrupted: "Interrupted",
+    speaking: "Speaking", thinking: "Thinking", connecting: "Connecting", listening: "Listening", ready: "Ready" } as const;
   return (
     <section
       className={p.settings ? "preferences-screen" : "conversation-screen"}
@@ -648,22 +797,26 @@ export default function Speak(p: Props) {
             className="conversation-totals"
             aria-label={t("All saved records")}
           >
-            <div>
-              <span>{t("Total earned")}</span>
-              <strong>{formatINR(totals.earnedPaise)}</strong>
-            </div>
-            <div>
-              <span>{t("Received so far")}</span>
-              <strong>{formatINR(received)}</strong>
-            </div>
-            <div>
-              <span>{t("To collect")}</span>
-              <strong className="balance-display">
-                {formatINR(owed.total)}
-              </strong>
-            </div>
+            <SummaryCard
+              label={t("Total earned")}
+              value={formatINR(totals.earnedPaise)}
+            />
+            <SummaryCard
+              label={t("Received so far")}
+              value={formatINR(received)}
+              tone="received"
+            />
+            <SummaryCard
+              label={t("To collect")}
+              value={formatINR(owed.total)}
+              tone="pending"
+              balance
+            />
           </div>
-          <div className={`voice-panel ${expanded ? "expanded" : "collapsed"}`}>
+          <div
+            className={`voice-panel ${expanded ? "expanded" : "collapsed"}`}
+            data-voice-state={displayState}
+          >
             <div className="conversation-heading">
               <div>
                 <h2>{t("Speak")}</h2>
@@ -672,23 +825,38 @@ export default function Speak(p: Props) {
                   className="conversation-state"
                   role="status"
                 >
-                  {status}
+                  <StatusBadge
+                    tone={
+                      error
+                        ? "error"
+                        : captureActive || speaking || live || busy
+                          ? "primary"
+                          : "neutral"
+                    }
+                  >
+                    {t(stateLabel[displayState])}
+                  </StatusBadge>
                 </span>
               </div>
               <button
                 type="button"
-                className={`voice-orbit ${captureActive || speaking || live ? "is-active" : ""}`}
+                className={`voice-orbit ${captureActive || speaking || micEnabled ? "is-active" : ""}`}
                 aria-label={t("Voice control")}
                 aria-describedby="voice-state"
-                aria-pressed={captureActive || speaking || live}
-                disabled={busy && !speaking}
+                aria-pressed={captureActive || micEnabled}
+                disabled={busy && !speaking && !live && !captureActive}
                 onClick={handleVoiceAction}
               >
-                <AudioLines aria-hidden="true" size={28} strokeWidth={1.5} />
+                {captureActive || micEnabled ? (
+                  <Square aria-hidden="true" size={18} />
+                ) : (
+                  <Mic aria-hidden="true" size={21} />
+                )}
               </button>
               <button
                 className="voice-expand"
                 aria-expanded={expanded}
+                aria-controls="speak-conversation"
                 aria-label={t(expanded ? "Collapse voice" : "Expand voice")}
                 onClick={() => {
                   manuallyClosed.current = expanded;
@@ -704,7 +872,7 @@ export default function Speak(p: Props) {
             </div>
             <div className="conversation-fade" aria-hidden="true" />
             {!expanded && (
-              <p className="voice-caption">
+              <p className="voice-caption" aria-live="polite">
                 {p.messages.at(-1)?.text ??
                   t("Tell Sakshi about your work or a payment.")}
               </p>
@@ -712,17 +880,13 @@ export default function Speak(p: Props) {
             <div
               ref={chatRef}
               className="conversation-log"
+              id="speak-conversation"
               hidden={!expanded}
               role="log"
               aria-label={t("Your conversation")}
               aria-live="polite"
               aria-relevant="additions"
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                setFollowing(
-                  el.scrollHeight - el.scrollTop - el.clientHeight < 70,
-                );
-              }}
+              onScroll={onConversationScroll}
             >
               {!p.messages.length && (
                 <div className="conversation-welcome">
@@ -735,7 +899,8 @@ export default function Speak(p: Props) {
                 </div>
               )}
               {p.messages.map((message) => (
-                <div key={message.id} className={`chat-line ${message.role}`}>
+                <div key={message.id} data-message-id={message.id} className={`chat-line ${message.role}`}>
+                  {message.interrupted && <small>{t("Interrupted")}</small>}
                   <span className="chat-author">
                     {message.role === "user" ? t("You") : "Sakshi"}
                   </span>
@@ -763,46 +928,56 @@ export default function Speak(p: Props) {
                 </div>
               )}
               {d && (
-                <div className="review-card mt-4 rounded-2xl border-2 border-brand-700 bg-white p-4">
-                  <p className="text-sm font-semibold text-brand-700">
-                    {t("Not saved")}
-                  </p>
-                  <h2 className="text-xl font-bold">
+                <div ref={reviewCard} data-message-id={`draft:${d.id ?? "offline"}`} className="review-card">
+                  <div className="review-heading">
+                    <strong>{t(d.status === "saved" ? "Saved" : d.operation === "reversal" ? "Reversal" : d.operation === "correction" ? "Correction" : "Review entry")}</strong>
+                    <StatusBadge tone={d.status === "saved" ? "received" : "pending"}>{t(d.status === "saved" ? "Saved" : d.status === "saving" ? "Saving entry" : d.status === "uncertain" ? "Outcome uncertain" : draftActions.pending ? "Thinking" : draftActions.canSave ? "Awaiting authorization" : reply?.missing?.length ? "Incomplete entry" : "Review required")}</StatusBadge>
+                  </div>
+                  <h2 data-review-fact="employer" className="text-xl font-bold">
                     {d.employerName ?? t("Employer")}
                   </h2>
+                  {d.original && <div className="original-entry" data-review-fact="original">
+                    <p>{t("Original transaction")}: {t(d.original.type === "PAYMENT_RECEIVED" ? "Received" : "Earned")}</p>
+                    <p>{d.original.employerName} · {d.original.date} · <b>{formatINR(d.original.amountPaise)}</b></p>
+                    <small>{d.original.id}</small>
+                  </div>}
                   {d.earnedPaise !== undefined && (
-                    <p>
+                    <p data-review-fact="earned">
                       {t("Earned")}: <b>{formatINR(d.earnedPaise)}</b>{" "}
                       {d.work ? workLabel(lang, d.work) : ""}
                     </p>
                   )}
                   {d.paidPaise !== undefined && (
-                    <p>
+                    <p data-review-fact="received">
                       {t("Received")}: <b>{formatINR(d.paidPaise)}</b>
                     </p>
                   )}
-                  <p>
+                  <p data-review-fact="date">
                     {t("Date")}: {d.date}
                   </p>
-                  <p className="mt-2 text-sm text-ink/80">{t("Change hint")}</p>
-                  <div className="mt-4 grid grid-cols-2 gap-3">
-                    {reply?.phase === "CONFIRMING" && (
+                  {d.status !== "saved" && <p className="review-hint">{t("Change hint")}</p>}
+                  {(d.status === "review" || d.status === "saving" || draftActions.canSave || draftActions.canCancel || draftActions.canReview) && <div className="review-actions mt-4 grid grid-cols-2 gap-3">
+                    {draftActions.canReview && d.id && (
+                      <button type="button" className="primary-button" disabled={inputDisabled}
+                        onClick={() => void notebook.reviewFromUI(d.id!, d.version).catch(() => setError(t("Review again")))}>{t("Review entry")}</button>
+                    )}
+                    {draftActions.canSave && (
                       <button
-                        disabled={inputDisabled}
-                        onClick={() => void process("yes")}
+                        disabled={inputDisabled || d.status === "saved" || d.status === "cancelled" || d.status === "saving" || d.status === "uncertain"}
+                        onClick={() => void draftAction(true)}
                         className="primary-button"
                       >
                         {labels.save}
                       </button>
                     )}
-                    <button
-                      disabled={busy}
-                      onClick={() => void process("cancel")}
+                    {draftActions.canCancel && <button
+                      disabled={inputDisabled || d.status === "saved" || d.status === "cancelled" || d.status === "saving" || d.status === "uncertain"}
+                      onClick={() => void draftAction(false)}
                       className="secondary-button"
                     >
                       {labels.cancel}
-                    </button>
-                  </div>
+                    </button>}
+                  </div>}
                 </div>
               )}
             </div>
@@ -814,6 +989,12 @@ export default function Speak(p: Props) {
                 {t("New messages")} ↓
               </button>
             )}
+            {recovery && <div className="request-recovery" role="status">
+              <p>{t(recovery.kind === "reconcile" ? "Outcome uncertain" : "Unfinished request")}</p>
+              <p>{recovery.request.text}</p>
+              <button type="button" className="text-link" disabled={sending}
+                onClick={() => void recoverRequest()}>{t(recovery.kind === "reconcile" ? "Check saved entry" : recovery.kind === "retry" ? "Retry" : "Continue request")}</button>
+            </div>}
             {error && (
               <p role="alert" className="error-note">
                 {error}
@@ -827,11 +1008,12 @@ export default function Speak(p: Props) {
                 {t("Try browser voice")}
               </button>
             )}
-            {live && (
-              <p className="live-status" role="status">
-                {t("Live voice active")}
-              </p>
-            )}
+            <div className="conversation-controls">
+              <span className="live-status" role="status">{live ? t(engineState === "reconnecting" ? "Reconnecting" : engineState === "interrupted" ? "Interrupted" : "Conversation connected") : t(offlineMode || !cloudUnderstanding ? "Offline compatibility" : "Ready")}</span>
+              {live && speaking && <button type="button" className="text-link" onClick={() => { void liveSession.current?.interrupt().catch(() => setError(t("Live voice failed"))); }}>{t("Stop reply")}</button>}
+              {live && liveReady && <button type="button" className="text-link" onClick={stopLive}>{t("End voice conversation")}</button>}
+              {cloudUnderstanding && (offlineMode || (!live && (!p.textReady || !!error))) && <button type="button" className="text-link" onClick={() => { stopLive(); setOfflineMode(!offlineMode); setReply(offlineMode ? session.controller.online.currentReply() ?? null : session.controller.reviewCurrent()); setError(""); }}>{t(offlineMode ? "Use model assistance" : "Use offline compatibility")}</button>}
+            </div>
             {p.mode === "practice" && (
               <div className="practice-tools">
                 <button className="text-link" onClick={() => p.setMode("real")}>
@@ -862,21 +1044,18 @@ export default function Speak(p: Props) {
               className="chat-composer"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (typed.trim() && !inputDisabled) {
-                  void process(typed.trim());
-                  setTyped("");
-                }
+                if (!inputDisabled) void submitTyped();
               }}
             >
               <button
                 type="button"
-                className={`mic-action ${captureActive || speaking || live ? "recording" : ""}`}
-                disabled={busy && !speaking}
-                aria-label={live ? t("End voice conversation") : status}
-                aria-pressed={captureActive || speaking || live}
+                className={`mic-action ${captureActive || speaking || micEnabled ? "recording" : ""}`}
+                disabled={busy && !speaking && !live && !captureActive}
+                aria-label={micEnabled ? t("Mute microphone") : status}
+                aria-pressed={captureActive || micEnabled}
                 onClick={handleVoiceAction}
               >
-                {captureActive || speaking || live ? (
+                {captureActive || micEnabled ? (
                   <Square aria-hidden="true" size={19} />
                 ) : (
                   <Mic aria-hidden="true" size={21} />
@@ -887,10 +1066,9 @@ export default function Speak(p: Props) {
               </label>
               <input
                 id="typed-command"
-                disabled={inputDisabled}
                 value={typed}
                 maxLength={1000}
-                onChange={(e) => setTyped(e.target.value)}
+                onChange={(e) => { setTyped(e.target.value); if (online) { if (e.target.value.trim()) notebook.beginInput("text"); else notebook.endInput(); } }}
                 placeholder={labels.type}
                 autoComplete="off"
               />
@@ -929,33 +1107,48 @@ export default function Speak(p: Props) {
             <ul>
               {recent.map((row) => (
                 <li key={row.id}>
-                  <span
-                    className={`update-symbol ${row.type === "PAYMENT_RECEIVED" ? "payment" : ""}`}
-                    aria-hidden="true"
+                  <button
+                    type="button"
+                    className="recent-entry"
+                    onClick={() => p.openTransaction(row.id)}
                   >
-                    {row.type === "PAYMENT_RECEIVED" ? (
-                      <ArrowDownLeft size={17} />
-                    ) : (
-                      <Plus size={17} />
-                    )}
-                  </span>
-                  <div>
-                    <strong>
-                      {employers.find((e) => e.id === row.employerId)?.name ??
-                        "—"}
-                    </strong>
-                    <small>
-                      {row.effectiveDate} ·{" "}
-                      {t(
-                        row.type === "PAYMENT_RECEIVED"
-                          ? "Payment received"
-                          : row.type === "REVERSAL"
-                            ? "Reversal"
-                            : "Work recorded",
+                    <span
+                      className={`update-symbol ${row.type === "PAYMENT_RECEIVED" ? "payment" : ""}`}
+                      aria-hidden="true"
+                    >
+                      {row.type === "PAYMENT_RECEIVED" ? (
+                        <ArrowDownLeft size={17} />
+                      ) : (
+                        <Plus size={17} />
                       )}
-                    </small>
-                  </div>
-                  <b>{formatINR(row.amountPaise)}</b>
+                    </span>
+                    <div>
+                      <strong>
+                        {employers.find((e) => e.id === row.employerId)?.name ??
+                          "—"}
+                      </strong>
+                      <small>
+                        {row.effectiveDate} ·{" "}
+                        {t(
+                          row.type === "PAYMENT_RECEIVED"
+                            ? "Payment received"
+                            : row.type === "REVERSAL"
+                              ? "Reversal"
+                              : "Work recorded",
+                        )}
+                      </small>
+                    </div>
+                    <b
+                      className={
+                        row.type === "PAYMENT_RECEIVED"
+                          ? "received-text"
+                          : "pending-text"
+                      }
+                    >
+                      {formatINR(row.amountPaise)}
+                    </b>
+                    <ChevronRight aria-hidden="true" size={18} />
+                  </button>
                 </li>
               ))}
             </ul>
@@ -983,7 +1176,13 @@ export default function Speak(p: Props) {
               checked={cloudReadback}
               onChange={(e) => {
                 stopSpeech();
-                stopLive();
+                const enabled = e.target.checked;
+                if (liveSession.current) {
+                  if (enabled && !liveSession.current.supportsAudioOutput) {
+                    if (p.audioReady) void startLive(true, true).catch(() => setError(t("Speech unavailable")));
+                    else setError(t("Speech not ready"));
+                  } else void liveSession.current.setOutput(enabled).catch(() => setError(t("Speech unavailable")));
+                }
                 try {
                   localStorage.setItem(
                     "sakshi.cloudReadback",
@@ -996,7 +1195,7 @@ export default function Speak(p: Props) {
               }}
             />
           </label>
-          {(p.livekit || cloudUnderstanding) && (
+          {(p.textReady || cloudUnderstanding) && (
             <label className="preference-switch">
               <span>
                 {t("Help understand my words")}
@@ -1005,7 +1204,7 @@ export default function Speak(p: Props) {
               <input
                 type="checkbox"
                 checked={cloudUnderstanding}
-                disabled={!p.livekit && !cloudUnderstanding}
+                disabled={!p.textReady && !cloudUnderstanding}
                 onChange={(e) => {
                   interpretation.current?.abort();
                   stopLive();
@@ -1078,10 +1277,12 @@ export default function Speak(p: Props) {
           allow={() => {
             try {
               localStorage.setItem("sakshi.micConsent.livekit.v1", "on");
+              localStorage.setItem("sakshi.cloudUnderstanding", "on");
+              setCloudUnderstanding(true);
             } catch {
               /* consent works for this conversation */
             }
-            void startLive();
+            void startLive().catch(() => setError(t("Live voice failed")));
           }}
         />
       )}

@@ -21,8 +21,22 @@ const command = (
   callId = "c1",
   turnId = "t1",
 ) => g.handle({ action: "command", turnId, callId, command: value });
+// Online interpretation is supplied by the native model. These tests exercise
+// typed proposals and actual user-turn provenance without executing a model.
+async function review(a: ReturnType<typeof make>, turnId = "t1") {
+  const draft = a.replies.at(-1).draft;
+  const result = await command(a.gateway, { operation: "review_entry", draftId: draft.id, revision: draft.version }, crypto.randomUUID(), turnId) as any;
+  a.ctl.online.presentReview(result.reply.reviewId);
+  return result;
+}
+async function authorize(a: ReturnType<typeof make>, text = "yes", turnId = "approve") {
+  const offered = a.replies.at(-1);
+  await turn(a.gateway, text, turnId);
+  return command(a.gateway, { operation: "respond_to_review", draftId: offered.draft.id,
+    revision: offered.draft.version, reviewId: offered.reviewId, evidence: text, decision: "approve" }, crypto.randomUUID(), turnId) as Promise<any>;
+}
 describe("native notebook tool integration", () => {
-  it("prepares but cannot commit through a tool, actual user confirms exact paise", async () => {
+  it("prepares without writing and saves only a later user's scoped approval", async () => {
     const a = make();
     await turn(a.gateway, "I earned 500.25 at Nirmala's");
     await command(a.gateway, {
@@ -31,11 +45,11 @@ describe("native notebook tool integration", () => {
       earned: "500.25",
     });
     expect(await a.ledger.transactions()).toHaveLength(0);
-    await turn(a.gateway, "yes", "t2");
-    expect(await a.ledger.transactions()).toHaveLength(0);
-    await turn(a.gateway, "yes", "t3");
+    await review(a);
+    const saved = await authorize(a, "yes", "t2");
+    expect(saved.reply.saved).toBe(true);
     expect((await a.ledger.transactions())[0].amountPaise).toBe(50025);
-    await turn(a.gateway, "yes", "t3");
+    await turn(a.gateway, "yes", "t2");
     expect(await a.ledger.transactions()).toHaveLength(1);
   });
   it("rejects invented approval fields, raw text and save operations", async () => {
@@ -94,12 +108,13 @@ describe("native notebook tool integration", () => {
     await turn(a.gateway, "make it 600 actually", "t2");
     await command(
       a.gateway,
-      { operation: "revise_entry", earned: "600" },
+      { operation: "revise_entry", draftId: a.replies.at(-1).draft.id, revision: a.replies.at(-1).draft.version, earned: "600" },
       "c2",
       "t2",
     );
     expect(a.replies.at(-1).draft.earnedPaise).toBe(60000);
-    await turn(a.gateway, "yes", "t3");
+    await review(a, "t2");
+    await authorize(a, "yes", "t3");
     expect((await a.ledger.transactions())[0].amountPaise).toBe(60000);
   });
   it("rejects stale turns, replay conflicts and callbacks after disconnect", async () => {
@@ -130,11 +145,11 @@ describe("native notebook tool integration", () => {
   it("asks about unknown employers and never fabricates a saved balance", async () => {
     const a = make();
     await turn(a.gateway, "how much does Vikram owe?");
-    await command(a.gateway, {
-      operation: "query_balance",
-      employerName: "Vikram",
+    const result: any = await command(a.gateway, {
+      operation: "query_balance", employerName: "Vikram",
     });
-    expect(a.replies.at(-1).say).toContain("Which employer");
+    expect(result.error).toBe(true);
+    expect(result.code).toBe("proposal_rejected");
     expect(await a.ledger.transactions()).toHaveLength(0);
   });
   it("invalidates approval on a malformed financial revision", async () => {
@@ -146,6 +161,7 @@ describe("native notebook tool integration", () => {
       employerId: e.id,
       earned: "500",
     });
+    await review(a);
     await expect(
       command(a.gateway, { operation: "revise_entry", amount: "NaN" }, "bad"),
     ).rejects.toThrow();
@@ -164,7 +180,8 @@ describe("native notebook tool integration", () => {
         employerId: e.id,
         earned: "500",
       });
-      await a.ctl.handle("yes");
+      await review(a);
+      await authorize(a, lang === "te-IN" ? "????? ????? ??????" : lang === "hi-IN" ? "??? ???? ?? ??" : "please save that");
       expect((await a.ledger.transactions())[0].amountPaise).toBe(50000);
     },
   );
@@ -196,7 +213,8 @@ describe("bounded notebook disclosure", () => {
       employerId: e.id,
       earned: "500",
     });
-    const saved: any = await turn(a.gateway, "yes", "t2");
+    await review(a);
+    const saved: any = await authorize(a, "yes", "t2");
     expect(saved.reply.saved).toBe(true);
     expect(saved.reply.savedCount).toBe(1);
     expect(saved.reply).not.toHaveProperty("transactions");
@@ -205,12 +223,12 @@ describe("bounded notebook disclosure", () => {
 });
 
 it.each(["Sharma earned about 500", "Sharma did not receive 500"])(
-  "does not let a model launder unsafe financial wording: %s",
+  "passes ambiguous or negated wording to the model without automatic writes: %s",
   async (text) => {
     const a = make();
     await a.ledger.addEmployer("Sharma");
     const result: any = await turn(a.gateway, text);
-    expect(result.consumed).toBe(true);
+    expect(result.consumed).toBe(false); // The model, not a keyword parser, interprets it.
     expect(await a.ledger.transactions()).toHaveLength(0);
   },
 );
@@ -227,9 +245,12 @@ describe("main financial safeguards through native tools", () => {
       received: "200",
     });
     const denied: any = await turn(a.gateway, "I didn't receive 200", "t2");
-    expect(denied.consumed).toBe(true);
+    expect(denied.consumed).toBe(false);
+    const draft = a.replies.at(-1).draft;
+    await command(a.gateway, { operation: "revise_entry", draftId: draft.id, revision: draft.version, clear: ["received"] }, "clear", "t2");
     expect(a.replies.at(-1).draft.paidPaise).toBeUndefined();
-    await turn(a.gateway, "yes", "t3");
+    await review(a, "t2");
+    await authorize(a, "yes", "t3");
     expect(await a.ledger.transactions()).toEqual([
       expect.objectContaining({ type: "WORK_LOGGED", amountPaise: 50000 }),
     ]);
@@ -249,12 +270,16 @@ describe("main financial safeguards through native tools", () => {
       employerId: e.id,
       earned: "600",
     });
-    await turn(a.gateway, "yes", "t2");
+    const blocked: any = await review(a);
+    expect(blocked.reply.reviewId).toBeUndefined();
     await turn(a.gateway, "same", "t3");
     expect(a.replies.at(-1).phase).toBe("CLARIFYING");
     expect(await a.ledger.transactions()).toHaveLength(1);
     await turn(a.gateway, "another", "t4");
-    await turn(a.gateway, "yes", "t5");
+    const draft = a.replies.at(-1).draft;
+    await command(a.gateway, { operation: "revise_entry", draftId: draft.id, revision: draft.version, duplicateDecision: "another" }, "another", "t4");
+    await review(a, "t4");
+    await authorize(a, "yes", "t5");
     expect((await a.ledger.summary()).earnedPaise).toBe(110000);
   });
 });

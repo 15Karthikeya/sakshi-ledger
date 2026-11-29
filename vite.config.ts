@@ -1,9 +1,9 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     {
@@ -28,6 +28,16 @@ export default defineConfig({
       },
     },
   ],
-  server: { port: 5173, proxy: { "/api": "http://localhost:8787" } },
+  server: {
+    fs: {
+      deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/.local/**", "**/voice-runtime/**", "**/scripts/**", "**/server/**"],
+    },
+    host: "127.0.0.1",
+    port: 5173,
+    strictPort: true,
+    proxy: {
+      "/api": `http://127.0.0.1:${process.env.PORT || loadEnv(mode, process.cwd(), "PORT").PORT || "8787"}`,
+    },
+  },
   test: { include: ["tests/**/*.test.ts"] },
-});
+}));

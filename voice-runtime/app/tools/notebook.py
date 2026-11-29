@@ -1,4 +1,4 @@
-"""Narrow typed ledger tools: no model tool can approve or save a record."""
+"""Typed proposals and review responses; the device authorizes financial writes."""
 
 from typing import Literal
 
@@ -14,12 +14,26 @@ class ContextInput(Schema):
 
 
 class Command(Schema):
+    reviewWhenReady: bool | None = Field(default=None, description="Legacy optional hint; complete proposals automatically return their final financial review. Omit this field.")
+    turnId: str = Field(min_length=1, max_length=100, description="Exact current user turnId from notebook state; never invent it.")
+    draftId: str | None = Field(default=None, max_length=100)
+    revision: int | None = Field(default=None, ge=1)
+    reviewId: str | None = Field(default=None, max_length=100)
+    evidence: str | None = Field(default=None, max_length=1000, description="For respond_to_review only: exact ENTIRE current user input, not a selective quote.")
+    decision: Literal["approve", "reject"] | None = None
+    recordId: str | None = Field(default=None, max_length=100)
+    clear: list[Literal["earned", "received", "employer", "work"]] | None = None
+    duplicateDecision: Literal["another", "replace"] | None = None
+    offset: int | None = Field(default=None, ge=0, le=100000)
+    limit: int | None = Field(default=None, ge=1, le=50)
+    newTask: bool | None = Field(default=None, description="Required only to create a genuinely distinct transaction while another draft is unfinished. Missing facts/corrections must use revise_entry instead.")
     operation: Literal[
         "prepare_entry",
         "revise_entry",
         "query_balance",
         "generate_statement",
-        "request_clarification",
+        "request_clarification", "review_entry", "respond_to_review",
+        "cancel_entry", "resume_entry", "inspect_history", "reverse_entry",
     ]
     employerId: str | None = Field(default=None, min_length=1, max_length=100)
     employerName: str | None = Field(default=None, min_length=1, max_length=100)
@@ -57,7 +71,7 @@ def notebook_tools(bridge):
     async def command(args, ctx):
         return NotebookResult(
             notebook=await bridge.command(
-                args.model_dump(by_alias=True, exclude_none=True), ctx.call_id
+                args.model_dump(by_alias=True, exclude_none=True, exclude={"turnId"}), ctx.call_id, args.turnId
             )
         )
 
@@ -68,7 +82,7 @@ def notebook_tools(bridge):
             description=(
                 "Read device date, employer IDs, draft and previous query. "
                 "Search names/aliases or paginate with offset/limit. "
-                "Call before resolving names, corrections or date follow-ups."
+                "Search only when the fresh turn snapshot lacks required IDs or facts."
             ),
             input_schema=ContextInput,
             output_schema=NotebookResult,
@@ -79,9 +93,11 @@ def notebook_tools(bridge):
             title="Notebook action",
             description=(
                 "Query exact amounts, open statements, prepare or revise a draft. "
-                "Amounts are INR decimal strings. Never confirms or saves. "
+                "Amounts are INR decimal strings. Draft IDs/revisions are device-owned. "
                 "Omitted fields on revise remain unchanged. "
-                "Use uncertainty to ask; no guessed facts."
+                "review_entry offers one final review. respond_to_review interprets only the "
+                "current actual user response to offeredReview; the device validates and commits. "
+                "Never invent approval or carry it across corrections. No guessed facts."
             ),
             input_schema=Command,
             output_schema=NotebookResult,

@@ -83,10 +83,10 @@ def test_model_cannot_add_approval_or_user_text_to_a_tool():
         {"operation": "prepare_entry", "text": "yes"},
     ):
         with pytest.raises(ValidationError):
-            Command.model_validate(value)
+            Command.model_validate({"turnId": "t1", **value})
     assert (
         Command.model_validate(
-            {"operation": "query_balance", "from": "2026-11-01"}
+            {"operation": "query_balance", "turnId": "turn-1", "from": "2026-11-01"}
         ).model_dump(by_alias=True, exclude_none=True)["from"]
         == "2026-11-01"
     )
@@ -98,7 +98,7 @@ def test_bridge_uses_fixed_actor_and_fails_closed_on_disconnect():
         room = SimpleNamespace(local_participant=SimpleNamespace(perform_rpc=rpc))
         bridge = NotebookBridge(room, "worker-1")
         await bridge.begin_turn("How much did Sharma give me?")
-        await bridge.command({"operation": "query_balance"}, "call-1")
+        await bridge.command({"operation": "query_balance"}, "call-1", bridge.turn_id)
         assert all(
             call.kwargs["destination_identity"] == "worker-1"
             for call in rpc.call_args_list
@@ -107,23 +107,23 @@ def test_bridge_uses_fixed_actor_and_fails_closed_on_disconnect():
         assert sent["turnId"] == bridge.turn_id and "text" not in sent
         bridge.close()
         with pytest.raises(ToolFailure):
-            await bridge.command({"operation": "prepare_entry"}, "late")
+            await bridge.command({"operation": "prepare_entry"}, "late", "old-turn")
 
     asyncio.run(check())
 
 
-def test_consumed_confirmation_uses_exact_device_readback_and_no_model():
+def test_actual_user_turn_reaches_native_model_without_local_consumption():
     async def check():
         bridge = SimpleNamespace(
             begin_turn=AsyncMock(
-                return_value={"consumed": True, "reply": {"say": "Saved 500 rupees."}}
+                return_value={"consumed": False, "context": {"turnId": "turn-1"}}
             )
         )
         session = SimpleNamespace(say=Mock())
-        assert await prepare_turn(bridge, session, "yes") is True
-        session.say.assert_called_once_with(
-            "Saved 500 rupees.", allow_interruptions=True
-        )
+        result = await prepare_turn(bridge, session, "haan save kar do", "turn-1")
+        assert result["consumed"] is False
+        bridge.begin_turn.assert_awaited_once_with("haan save kar do", "turn-1", None, False)
+        session.say.assert_not_called()
 
     asyncio.run(check())
 
@@ -139,7 +139,7 @@ def test_native_executor_enforces_tool_allowlist_and_validates_outputs():
         orchestrator.state.actor_id = "worker"
         result = await orchestrator.executor.execute(
             "notebook_command",
-            {"operation": "prepare_entry", "earned": "500.25"},
+            {"operation": "prepare_entry", "turnId": "turn-1", "earned": "500.25"},
             call_id="c1",
         )
         assert result.status == "completed" and not result.data.get("saved")

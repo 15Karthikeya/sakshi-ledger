@@ -2,8 +2,9 @@ import {
   Mic,
   NotebookTabs,
   FileText,
-  SlidersHorizontal,
+  Settings,
   BookOpen,
+  LoaderCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Employer, Lang, Transaction } from "../domain/types";
@@ -51,6 +52,7 @@ export default function App() {
   const [lang, setLang] = useState<Lang>(
     () => LANGS.find((l) => l.id === preference("sakshi.lang"))?.id ?? "te-IN",
   );
+  const [ledgerTransaction, setLedgerTransaction] = useState<string>();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [mode, setMode] = useState<Mode>("real");
   const [workerName, setWorkerName] = useState(
@@ -58,10 +60,7 @@ export default function App() {
   );
   const [online, setOnline] = useState(navigator.onLine);
   const t = ui(lang);
-  const [sarvam, setSarvam] = useState(false);
-  const [llm, setLlm] = useState(false);
-  const [livekit, setLivekit] = useState(false);
-  const modelAvailable = useRef(false);
+  const [readiness, setReadiness] = useState({ text: false, speech: false, audio: false, reason: "" });
   const [records, setRecords] = useState<{
     session: ReturnType<typeof createSession>;
     employers: Employer[];
@@ -84,7 +83,10 @@ export default function App() {
   const currentSession = useRef(session),
     refreshId = useRef(0);
   currentSession.current = session;
-  const kit = useMemo(() => createVoiceKit(livekit), [livekit]);
+  // Discovery must never recreate playback and tear down an active conversation.
+  const readinessRef = useRef(readiness);
+  readinessRef.current = readiness;
+  const kit = useMemo(() => createVoiceKit(() => readinessRef.current.audio), []);
   const metrics = useMemo(() => new VoiceMetricsCollector(), []);
 
   const refresh = useCallback(async () => {
@@ -113,8 +115,11 @@ export default function App() {
   }, [lang]);
   useEffect(() => {
     const controller = new AbortController();
+    let checking = false;
     const check = () => {
       setOnline(navigator.onLine);
+      if (checking) return;
+      checking = true;
       void fetchBounded("/api/health", {
         signal: controller.signal,
         timeoutMs: 3000,
@@ -122,14 +127,16 @@ export default function App() {
         .then((r) => r.json())
         .then((j) => {
           if (!controller.signal.aborted) {
-            setSarvam(!!j.sarvam);
-            setLlm(!!j.llm);
-            setLivekit(!!j.livekit);
-            modelAvailable.current = !!j.llm;
+            setReadiness({ text: !!j.voice?.textReady, speech: !!j.voice?.speechReady,
+              audio: !!j.voice?.textReady && !!j.voice?.providersConfigured?.tts,
+              reason: typeof j.voice?.reason === "string" ? j.voice.reason : "" });
           }
         })
         .catch(() => {
-          /* Preserve configured provider through a temporary outage. */
+          if (!controller.signal.aborted) setReadiness({ text: false, speech: false, audio: false, reason: "backend_unreachable" });
+        })
+        .finally(() => {
+          checking = false;
         });
     };
     const offline = () => setOnline(false);
@@ -137,7 +144,13 @@ export default function App() {
     window.addEventListener("online", check);
     window.addEventListener("focus", check);
     window.addEventListener("offline", offline);
+    // Availability can change after the frontend opens, while internal services
+    // register or reconnect. Poll only our local API, never inference providers.
+    const timer = setInterval(() => {
+      if (!document.hidden) check();
+    }, 3000);
     return () => {
+      clearInterval(timer);
       controller.abort();
       window.removeEventListener("online", check);
       window.removeEventListener("focus", check);
@@ -206,7 +219,9 @@ export default function App() {
           <span className="brand-mark" aria-hidden="true">
             <BookOpen size={21} strokeWidth={1.7} />
           </span>
-          Sakshi
+          <span className="brand-copy">
+            Sakshi<small>{t("Voice wage notebook")}</small>
+          </span>
         </h1>
         <button
           className="account-button"
@@ -214,7 +229,7 @@ export default function App() {
           aria-current={tab === "settings" ? "page" : undefined}
           onClick={() => setTab(tab === "settings" ? "speak" : "settings")}
         >
-          <SlidersHorizontal aria-hidden="true" size={20} strokeWidth={1.7} />
+          <Settings aria-hidden="true" size={20} strokeWidth={1.7} />
           <span>{t("Settings")}</span>
         </button>
       </header>
@@ -251,7 +266,8 @@ export default function App() {
             </button>
           </div>
         ) : !active ? (
-          <p role="status" className="empty-state">
+          <p role="status" className="loading-state">
+            <LoaderCircle aria-hidden="true" size={22} />
             {t("Loading records")}
           </p>
         ) : (
@@ -276,29 +292,40 @@ export default function App() {
                 </label>
               </div>
             )}
-            {(tab === "speak" || tab === "settings") && (
+            <div hidden={tab !== "speak" && tab !== "settings"}>
               <Speak
                 {...shared}
+                active={tab === "speak"}
                 settings={tab === "settings"}
                 messages={messages}
                 setMessages={setMessages}
+                openTransaction={(id) => {
+                  setLedgerTransaction(id);
+                  setTab("ledger");
+                }}
                 mode={mode}
                 setMode={setMode}
-                setTab={setTab}
+                setTab={(next) => {
+                  if (next === "ledger") setLedgerTransaction(undefined);
+                  setTab(next);
+                }}
                 setStatementFor={(id, period) => {
                   setStatementFor(id);
                   setStatementPeriod(period);
                 }}
-                sarvam={sarvam}
-                llm={llm}
-                livekit={livekit}
+                textReady={readiness.text}
+                speechReady={readiness.speech}
+                audioReady={readiness.audio}
+                readinessReason={readiness.reason}
                 setWorkerName={(n) => {
                   setWorkerName(n);
                   savePreference("sakshi.name", n);
                 }}
               />
+            </div>
+            {tab === "ledger" && (
+              <Ledger {...shared} initialTransaction={ledgerTransaction} />
             )}
-            {tab === "ledger" && <Ledger {...shared} />}
             {tab === "statement" && (
               <Statement
                 {...shared}
@@ -316,8 +343,11 @@ export default function App() {
         {tabs.map(([id, label]) => (
           <button
             key={id}
-            onClick={() => setTab(id)}
-            aria-current={tab === id}
+            onClick={() => {
+              if (id === "ledger") setLedgerTransaction(undefined);
+              setTab(id);
+            }}
+            aria-current={tab === id ? "page" : undefined}
             className={`text-base font-semibold ${tab === id ? "text-brand-700 border-t-4 border-brand-700" : "text-ink/60 border-t-4 border-transparent"}`}
           >
             {id === "speak" ? (

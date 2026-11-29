@@ -1,3 +1,14 @@
+import {
+  Search,
+  ChevronRight,
+  ArrowLeft,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Volume2,
+  Square,
+} from "lucide-react";
+import TransactionDetail from "./TransactionDetail";
+import { EmptyState } from "./primitives";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { columnsOf, indexById, summarize } from "../domain/ledger";
 import { isoDate, shortDate, validDate } from "../domain/dates";
@@ -9,7 +20,7 @@ import {
 } from "../domain/statement";
 import { formatINR, toPaise } from "../domain/money";
 import { displayName } from "../domain/types";
-import { ui } from "../i18n/ui";
+import { ui, workLabel } from "../i18n/ui";
 import { usePlayback } from "./usePlayback";
 import type { Shared } from "./shared";
 import PeriodPicker from "./PeriodPicker";
@@ -22,11 +33,12 @@ export default function Ledger({
   refresh,
   kit,
   workerName,
-}: Shared) {
+  initialTransaction,
+}: Shared & { initialTransaction?: string }) {
   const t = ui(lang),
     today = isoDate(new Date());
   const [openedTransaction, setOpenedTransaction] = useState<string | null>(
-    null,
+    initialTransaction ?? null,
   );
   const transactionDialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -41,7 +53,9 @@ export default function Ledger({
     };
   }, [openedTransaction]);
   const [error, setError] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(
+    txs.find((row) => row.id === initialTransaction)?.employerId ?? null,
+  );
   const [search, setSearch] = useState("");
   const [period, setPeriod] = useState({ from: "", to: today });
   const from = period.from,
@@ -214,7 +228,7 @@ export default function Ledger({
       </div>
       <PeriodPicker
         key={selected ?? "all"}
-        layout="dates"
+        layout="shortcuts"
         lang={lang}
         earliest={
           selected ? defaultRange(txs, selected, today).from : earliestAll
@@ -233,22 +247,14 @@ export default function Ledger({
     <section className="ledger-screen" aria-busy={busy}>
       {!selected && (
         <>
-          <h2 className="sr-only">{t("Ledger")}</h2>
+          <div className="page-heading">
+            <h2>{t("Ledger")}</h2>
+            <p>{t("All employers")}</p>
+          </div>
           {filterHeader}
           {employers.length > 0 && (
             <label className="search-field">
-              <svg
-                aria-hidden="true"
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-              >
-                <circle cx="10" cy="10" r="6" />
-                <path d="m15 15 5 5" />
-              </svg>
+              <Search aria-hidden="true" size={18} />
               <input
                 aria-label={t("Search employers")}
                 placeholder={t("Search employers")}
@@ -257,11 +263,9 @@ export default function Ledger({
               />
             </label>
           )}
-          {!employers.length && (
-            <p className="empty-state">{t("No records")}</p>
-          )}
+          {!employers.length && <EmptyState title={t("No records")} />}
           {employers.length > 0 && !visibleCards.length && (
-            <p className="empty-state">{t("No matching employers")}</p>
+            <EmptyState title={t("No matching employers")} />
           )}
           <ul className="employer-list">
             {visibleCards.map(({ e }) => {
@@ -272,6 +276,13 @@ export default function Ledger({
               return (
                 <li className="ledger-card" key={e.id}>
                   <button
+                    className={
+                      balance > 0
+                        ? "pending"
+                        : balance < 0
+                          ? "advance"
+                          : "settled"
+                    }
                     onClick={() => {
                       setPeriod({
                         from: defaultRange(txs, e.id, today).from,
@@ -296,9 +307,11 @@ export default function Ledger({
                         )}
                       </small>
                     </span>
-                    <span className="row-chevron" aria-hidden="true">
-                      ›
-                    </span>
+                    <ChevronRight
+                      className="row-chevron"
+                      aria-hidden="true"
+                      size={18}
+                    />
                   </button>
                 </li>
               );
@@ -320,7 +333,7 @@ export default function Ledger({
               main?.focus({ preventScroll: true });
             }}
           >
-            <span aria-hidden="true">←</span>
+            <ArrowLeft aria-hidden="true" size={18} />
             {t("Back to employers")}
           </button>
           {filterHeader}
@@ -340,7 +353,10 @@ export default function Ledger({
                     </span>
                   </div>
                   <div className="section-label">
-                    <h3>{t("Transactions")}</h3>
+                    <h3>
+                      {t("Transactions")}
+                      <span className="count-badge">{timeline.length}</span>
+                    </h3>
                     <button
                       className="text-link"
                       onClick={() =>
@@ -349,6 +365,11 @@ export default function Ledger({
                           : void playback.speak(statementToSpeech(st))
                       }
                     >
+                      {playback.speaking ? (
+                        <Square aria-hidden="true" size={15} />
+                      ) : (
+                        <Volume2 aria-hidden="true" size={17} />
+                      )}
                       {t(
                         playback.speaking ? "Stop speech" : "Hear explanation",
                       )}
@@ -367,7 +388,11 @@ export default function Ledger({
                           key={row.id}
                         >
                           <span className="timeline-dot" aria-hidden="true">
-                            {c.received > 0 ? "↓" : "+"}
+                            {c.received > 0 ? (
+                              <ArrowDownLeft size={19} />
+                            ) : (
+                              <ArrowUpRight size={19} />
+                            )}
                           </span>
                           <div className="timeline-content">
                             <button
@@ -383,6 +408,11 @@ export default function Ledger({
                                   : row.type === "PAYMENT_RECEIVED"
                                     ? t("Payment received")
                                     : t("Work recorded")}
+                                {row.work && (
+                                  <em className="transaction-work">
+                                    {workLabel(lang, row.work)}
+                                  </em>
+                                )}
                                 <small>
                                   <time dateTime={row.effectiveDate}>
                                     {shortDate(row.effectiveDate, lang)},{" "}
@@ -396,7 +426,7 @@ export default function Ledger({
                                 </small>
                               </span>
                               <strong>{formatINR(row.amountPaise)}</strong>
-                              <span aria-hidden="true">›</span>
+                              <ChevronRight aria-hidden="true" size={17} />
                             </button>
                             <p className="running-balance">
                               {t("Remaining")}:{" "}
@@ -460,106 +490,31 @@ export default function Ledger({
           if (!row) return null;
           const isReversed = reversed.has(row.id);
           return (
-            <dialog
-              ref={transactionDialog}
-              className="transaction-dialog"
-              aria-label={t("Transaction details")}
-              onCancel={(event) => {
-                event.preventDefault();
-                setOpenedTransaction(null);
+            <TransactionDetail
+              row={row}
+              employer={
+                employers.find((e) => e.id === row.employerId)?.name ?? ""
+              }
+              remaining={balances.get(row.id) ?? 0}
+              reversed={isReversed}
+              busy={busy}
+              error={error}
+              lang={lang}
+              today={today}
+              dialogRef={transactionDialog}
+              close={() => setOpenedTransaction(null)}
+              correct={(form) => {
+                void correct(row, form);
               }}
-            >
-              <div className="detail-dialog-header">
-                <h2>{t("Transaction details")}</h2>
-                <button
-                  autoFocus
-                  aria-label={t("Close details")}
-                  onClick={() => setOpenedTransaction(null)}
-                >
-                  ×
-                </button>
-              </div>
-              <p className="eyebrow">
-                {employers.find((e) => e.id === row.employerId)?.name}
-              </p>
-              <strong className="transaction-amount">
-                {formatINR(row.amountPaise)}
-              </strong>
-              <dl className="statement-meta">
-                <div>
-                  <dt>{t("Date")}</dt>
-                  <dd>{row.effectiveDate}</dd>
-                </div>
-                <div>
-                  <dt>{t("Description")}</dt>
-                  <dd>
-                    {t(
-                      row.type === "PAYMENT_RECEIVED"
-                        ? "Payment received"
-                        : row.type === "REVERSAL"
-                          ? "Reversal"
-                          : "Work recorded",
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{t("Remaining")}</dt>
-                  <dd>{balanceText(balances.get(row.id) ?? 0, lang)}</dd>
-                </div>
-              </dl>
-              {row.type !== "REVERSAL" && !isReversed && (
-                <details>
-                  <summary>{t("Correct")}</summary>
-                  {(row.type === "WORK_LOGGED" ||
-                    row.type === "PAYMENT_RECEIVED") && (
-                    <form
-                      className="grid gap-3"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        void correct(row, new FormData(event.currentTarget));
-                      }}
-                    >
-                      <label className="field-label">
-                        {t("Amount")} (INR)
-                        <input
-                          name="amount"
-                          inputMode="decimal"
-                          defaultValue={row.amountPaise / 100}
-                          required
-                        />
-                      </label>
-                      <label className="field-label">
-                        {t("Date")}
-                        <input
-                          name="date"
-                          type="date"
-                          max={today}
-                          defaultValue={row.effectiveDate}
-                          required
-                        />
-                      </label>
-                      <button disabled={busy} className="secondary-button">
-                        {t("Replace entry")}
-                      </button>
-                    </form>
-                  )}
-                  <button
-                    disabled={busy}
-                    className="danger-button mt-3 w-full"
-                    onClick={() => {
-                      if (window.confirm(t("Reverse confirm")))
-                        void mutate(() =>
-                          session.ledger.withExclusiveWrite(() =>
-                            session.ledger.reverse(row.id, crypto.randomUUID()),
-                          ),
-                        );
-                    }}
-                  >
-                    {t("Reverse entry")}
-                  </button>
-                </details>
-              )}
-            </dialog>
+              reverse={() => {
+                if (window.confirm(t("Reverse confirm")))
+                  void mutate(() =>
+                    session.ledger.withExclusiveWrite(() =>
+                      session.ledger.reverse(row.id, crypto.randomUUID()),
+                    ),
+                  );
+              }}
+            />
           );
         })()}
       {error && (

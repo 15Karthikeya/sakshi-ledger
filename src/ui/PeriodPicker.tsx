@@ -1,4 +1,5 @@
-﻿import { useEffect, useState } from "react";
+﻿import { CalendarDays } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 import { addDays, addMonths, isoDate, validDate } from "../domain/dates";
 import type { Lang } from "../domain/types";
 import { ui } from "../i18n/ui";
@@ -19,6 +20,7 @@ export default function PeriodPicker({
   onChange: (value: Period) => void;
   layout?: "shortcuts" | "dates";
 }) {
+  const rangeId = useId();
   const t = ui(lang),
     today = isoDate(new Date());
   const [draft, setDraft] = useState(value),
@@ -75,6 +77,8 @@ export default function PeriodPicker({
             type="date"
             value={draft.from}
             max={draft.to || today}
+            aria-invalid={!valid}
+            aria-describedby={!valid ? rangeId : undefined}
             onChange={(e) => {
               setChoice("custom");
               setDraft({ ...draft, from: e.target.value });
@@ -87,6 +91,9 @@ export default function PeriodPicker({
             type="date"
             value={draft.to}
             max={today}
+            min={draft.from || undefined}
+            aria-invalid={!valid}
+            aria-describedby={!valid ? rangeId : undefined}
             onChange={(e) => {
               setChoice("custom");
               setDraft({ ...draft, to: e.target.value });
@@ -95,7 +102,7 @@ export default function PeriodPicker({
         </label>
       </div>
       {!valid && (
-        <p role="alert" className="error-note">
+        <p id={rangeId} role="alert" className="error-note">
           {t("Invalid range")}
         </p>
       )}
@@ -104,6 +111,7 @@ export default function PeriodPicker({
         disabled={!valid}
         onClick={() => onChange(draft)}
       >
+        <CalendarDays aria-hidden="true" size={17} />
         {t("Apply")}
       </button>
     </div>

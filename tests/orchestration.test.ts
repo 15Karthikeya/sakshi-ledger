@@ -191,8 +191,8 @@ describe("LiveKit token boundary", () => {
       b = await verifier.verify(second.token);
     expect(a.video?.room).not.toBe(b.video?.room);
     expect(a.video?.canPublishSources).toEqual(["microphone"]);
-    expect(a.exp!).toBeGreaterThan(Math.floor(Date.now() / 1000) + 295);
-    expect(a.exp!).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 300);
+    expect(a.exp!).toBeGreaterThan(Math.floor(Date.now() / 1000) + 3595);
+    expect(a.exp!).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 3600);
     expect(a.metadata).toBe(JSON.stringify({ lang: "te-IN" }));
   });
   it("binds text-only dispatch and forbids microphone publication", async () => {

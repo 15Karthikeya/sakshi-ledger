@@ -90,6 +90,110 @@ const credentials = () =>
       new Response(JSON.stringify({ url: "ws://localhost", token: "test" })),
   );
 describe("Voice-Starter lifecycle adapted for Sakshi", () => {
+  it("does not accept worker playout evidence when the browser has no audible output", async () => {
+    credentials();
+    const c = callbacks(), voice = new VoiceSession(c);
+    await voice.start("en-IN", true, false);
+    const rpc = fake.rooms[0].methods.get("sakshi.notebook");
+    await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "turn", turnId: "turn", text: "work" }) });
+    await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "response_started", turnId: "turn", responseId: "speech" }) });
+    await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "response_completed", turnId: "turn", responseId: "speech", status: "completed", items: [], reviewPresentation: { id: "review", revision: 1, played: true } }) });
+    expect(c.notebook).toHaveBeenLastCalledWith(expect.objectContaining({ reviewPresentation: { id: "review", revision: 1, played: false } }));
+    voice.close();
+  });
+  it("prevents a pending permission result from enabling capture after leaving Speak", async () => {
+    credentials();
+    let release!: () => void;
+    fake.mic.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+    const c = callbacks(), voice = new VoiceSession(c);
+    const starting = voice.start("en-IN");
+    await vi.waitFor(() => expect(fake.mic).toHaveBeenCalledWith(true));
+    voice.allowCapture(false);
+    release(); await starting;
+    expect(voice.microphoneEnabled).toBe(false);
+    expect(fake.mic).toHaveBeenCalledWith(false);
+    await expect(voice.setMicrophone(true)).rejects.toThrow("outside Speak");
+    expect(c.ended).not.toHaveBeenCalled();
+    voice.allowCapture(true);
+    expect(voice.microphoneEnabled).toBe(false); // Returning never restarts capture.
+    voice.close();
+  });
+  it("enables output in an upgraded text session without capturing microphone audio", async () => {
+    credentials();
+    const silent = new VoiceSession(callbacks());
+    await silent.start("en-IN", true, false);
+    await expect(silent.setOutput(true)).rejects.toThrow("Reconnect");
+    silent.close();
+    const audible = new VoiceSession(callbacks());
+    await audible.start("en-IN", true, true);
+    await audible.setOutput(true);
+    expect(audible.supportsAudioOutput).toBe(true);
+    expect(audible.microphoneEnabled).toBe(false);
+    expect(fake.mic).not.toHaveBeenCalledWith(true);
+    audible.close();
+  });
+  it("uses the native final response once and rejects late streams from that response", async () => {
+    credentials();
+    const c = callbacks(), voice = new VoiceSession(c);
+    await voice.start("en-IN", true, false);
+    const rpc = fake.rooms[0].methods.get("sakshi.notebook");
+    await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "turn", turnId: "turn", text: "balance" }) });
+    await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "response_started", turnId: "turn", responseId: "response" }) });
+    await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "response_completed", turnId: "turn", responseId: "response", status: "completed", items: [{ id: "answer", text: "500 pending" }] }) });
+    const reader = { info: { id: "late", attributes: { "sakshi.turnId": "turn", "sakshi.responseId": "response" } }, async *[Symbol.asyncIterator]() { yield "old fragment"; } };
+    await fake.rooms[0].events.get("transcript")(reader, { identity: "agent" });
+    expect(c.message).toHaveBeenCalledExactlyOnceWith("reply:response", "assistant", "500 pending", { turnId: "turn", responseId: "response", interrupted: false, final: true });
+    voice.close();
+  });
+  it("mutes capture without ending text connectivity or claiming to listen", async () => {
+    credentials();
+    const c = callbacks(), voice = new VoiceSession(c);
+    await voice.start("en-IN");
+    await voice.setMicrophone(false);
+    expect(voice.microphoneEnabled).toBe(false);
+    expect(c.ended).not.toHaveBeenCalled();
+    await voice.sendText("How much is pending?", "stable-input");
+    expect(fake.rooms[0].localParticipant.performRpc).toHaveBeenCalledWith(expect.objectContaining({
+      method: "voice.text", payload: JSON.stringify({ text: "How much is pending?", id: "stable-input" }),
+    }));
+    await voice.setMicrophone(true);
+    expect(voice.microphoneEnabled).toBe(true);
+    voice.close();
+  });
+  it("reports a silent text-only session as idle and cannot publish without an upgrade", async () => {
+    credentials();
+    const c = callbacks(), voice = new VoiceSession(c);
+    await voice.start("en-IN", true, false);
+    expect(c.state).toHaveBeenLastCalledWith("idle");
+    expect(voice.supportsMicrophone).toBe(false);
+    await expect(voice.setMicrophone(true)).rejects.toThrow();
+    expect(fake.mic).not.toHaveBeenCalled();
+    voice.close();
+  });
+  it("drops late caption fragments after another user turn is admitted", async () => {
+    credentials();
+    const c = callbacks(), voice = new VoiceSession(c);
+    await voice.start("en-IN", true, false);
+    let resume!: () => void;
+    const rpc = fake.rooms[0].methods.get("sakshi.notebook");
+    await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "turn", turnId: "old-turn", text: "hello" }) });
+    await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "response_started", turnId: "old-turn", responseId: "old-response" }) });
+    const reader = {
+      info: { id: "old-stream", attributes: { "sakshi.turnId": "old-turn", "sakshi.responseId": "old-response" } },
+      async *[Symbol.asyncIterator]() {
+        yield "old";
+        await new Promise<void>(resolve => { resume = resolve; });
+        yield " obsolete";
+      },
+    };
+    const reading = fake.rooms[0].events.get("transcript")(reader, { identity: "agent" });
+    await vi.waitFor(() => expect(c.message).toHaveBeenCalledWith("reply:old-response", "assistant", "old", { turnId: "old-turn", responseId: "old-response" }));
+    await fake.rooms[0].methods.get("sakshi.notebook")({ callerIdentity: "agent",
+      payload: JSON.stringify({ action: "turn", turnId: "new-turn", text: "actually 600" }) });
+    resume(); await reading;
+    expect(c.message).toHaveBeenCalledTimes(1);
+    voice.close();
+  });
   it("binds one agent and rejects other participants from notebook RPC", async () => {
     credentials();
     const c = callbacks(),
@@ -153,8 +257,11 @@ describe("Voice-Starter lifecycle adapted for Sakshi", () => {
     const c = callbacks(),
       voice = new VoiceSession(c);
     await voice.start("en-IN", true);
+    const rpc = fake.rooms[0].methods.get("sakshi.notebook");
+    await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "turn", turnId: "turn", text: "hello" }) });
+    await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "response_started", turnId: "turn", responseId: "response" }) });
     const reader = {
-      info: { id: "message" },
+      info: { id: "message", attributes: { "sakshi.turnId": "turn", "sakshi.responseId": "response" } },
       async *[Symbol.asyncIterator]() {
         yield "Hello";
       },
@@ -162,7 +269,7 @@ describe("Voice-Starter lifecycle adapted for Sakshi", () => {
     await fake.rooms[0].events.get("transcript")(reader, { identity: "other" });
     expect(c.message).not.toHaveBeenCalled();
     await fake.rooms[0].events.get("transcript")(reader, { identity: "agent" });
-    expect(c.message).toHaveBeenCalledWith("message", "assistant", "Hello");
+    expect(c.message).toHaveBeenCalledWith("reply:response", "assistant", "Hello", { turnId: "turn", responseId: "response" });
     voice.close();
   });
 });

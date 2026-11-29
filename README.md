@@ -1,165 +1,186 @@
 # Sakshi Ledger
 
-Sakshi is a wage notebook with **Speak**, **Ledger**, **Statement** and simple settings.
-Its existing device IndexedDB, exact-paise accounting, partial payments, append-only
-corrections, employer history, PDFs, practice notebook and offline shell remain in place.
+A standalone voice wage notebook with a React frontend and one managed application
+backend. The Stitch-based UI, Telugu/Hindi/Indian English, IndexedDB records,
+exact-paise accounting, employer history, corrections, statements, PDF export,
+practice notebook and offline shell remain part of Sakshi.
 
-## Start the local application
+## One-time setup
+
+Requirements: a supported Node version (see package.json), npm, and **uv** for
+voice. uv installs the pinned Python 3.13 environment. On Windows, install uv with
+`winget install --id astral-sh.uv --exact` if it is missing. Docker and a LiveKit
+Cloud account are not required.
 
 ```powershell
+cd sakshi-ledger
 npm ci
-npm run dev
-```
-
-Open http://localhost:5173. No keys are required for typed commands and the local
-parser. Supported browser speech remains available with separate consent; browser
-speech may use the browser vendor's servers and is not guaranteed offline.
-For a zero-key production build: `npm run build`, then `npm start` (port 8787).
-`docker compose up --build` starts the web app on port 3000. Install Docker Engine
-and Compose first. Saved wage records remain at the browser origin where entered.
-
-## One cloud voice architecture
-
-Sakshi's voice flow is powered by code copied from **Voice-Starter main**:
-
-1. The browser joins a short-lived, server-dispatched LiveKit room.
-2. One native `AgentSession` owns configurable STT, LLM, TTS, turns, context and interruptions.
-3. Voice-Starter's provider catalogs/factories and typed tool executor select and run the pipeline.
-4. The agent calls only `notebook_context` and `notebook_command`.
-5. The browser notebook validates proposals and computes answers from actual saved records.
-6. Financial proposals remain drafts. Actual user confirmations or existing UI controls
-   enter the same financial executor; there is no model approve/save tool.
-
-Text entered in a connected conversation uses that same session. Enabling **Help
-understand my words** starts a text-only session on demand, without microphone capture.
-**Read replies aloud** controls audio for text-only sessions and statement readback.
-The native voice-session consent covers the ongoing microphone conversation.
-No provider key is exposed in the frontend. No transaction database is copied to Python.
-Notebook context exposes bounded employer names/IDs, local date and pending state;
-query tools return only the requested results. Native model history remains ephemeral.
-
-The old transcript-forwarding worker, Node model proxy, HTTP audio recorder and
-REST STT/TTS endpoints have been removed. Browser-native speech is only the local
-compatibility path; it never runs concurrently with the cloud session.
-See [integration boundaries](docs/VOICE_INTEGRATION.md) and
-[code provenance/license](voice-runtime/UPSTREAM.md).
-
-## Configure the native voice runtime
-
-The ready-to-edit examples select **Sarvam STT + Groq LLM + Sarvam TTS**.
-There are two private environment files:
-
-| File | What to configure |
-| --- | --- |
-| Root `.env` | Set `LIVEKIT_ENABLED=true`; matching LiveKit URL/key/secret |
-| `voice-runtime/.env` | Paste `SARVAM_API_KEY` and `GROQ_API_KEY`; matching LiveKit URL/key/secret |
-
-Copy examples only if private files do not already exist:
-
-```powershell
-# From the sakshi-ledger root
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
-if (!(Test-Path voice-runtime/.env)) { Copy-Item voice-runtime/.env.example voice-runtime/.env }
 ```
 
-Both examples include `ws://localhost:7880`, `devkey` and `secret`, the public
-**local development** values used by `livekit-server --dev`. These are not your
-Sarvam/Groq keys and must not be used on a publicly exposed server. No LiveKit
-Cloud account is required for local testing. Keep `AGENT_NAME=sakshi-voice` in the
-worker because Sakshi explicitly dispatches that name. The root token issuer is
-development-only; public deployment requires authenticated room authorization.
-
-One-time setup (Windows, from the repository root):
+Edit **only the root `.env`**. To use voice, set `LIVEKIT_ENABLED=true` and paste
+`SARVAM_API_KEY` and `GROQ_API_KEY`. The examples select Sarvam `saaras:v4`, Groq
+`openai/gpt-oss-20b`, and Sarvam `bulbul:v3`/`shubh`. Existing provider/model choices
+are retained; other supported providers and profiles remain configurable.
 
 ```powershell
-npm ci
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-local-livekit.ps1
-cd voice-runtime
-uv sync --locked --group dev
-uv run python -m app.main download-files
-uv run python -m app.cli providers doctor --offline
-cd ..
+npm run setup
 ```
 
-The installer is reused from Voice-Starter and checks the official release SHA-256.
-An offline doctor pass validates configuration, not provider account access or audio.
-Then keep **three PowerShell terminals** open:
+Setup reuses a compatible local LiveKit installation or installs the pinned official
+release after SHA-256 verification. It prepares locked Python dependencies and VAD
+assets, and records their dependency fingerprint. Repeating setup reuses prepared
+assets; ordinary startup never installs or downloads dependencies. Run setup again
+if Python dependency files change or local assets are removed. Missing uv produces
+an actionable installation instruction, rather than changing your OS silently.
+
+If upgrading from the earlier layout, setup migrates missing nonblank values from
+`voice-runtime/.env` into root `.env`. Existing root values win. The old private file
+is not deleted, but is no longer read at runtime. Private keys are never printed.
+
+## Start the application: two commands
+
+Terminal 1, from the repository root:
 
 ```powershell
-# Terminal 1 - repository root
-.\.local\livekit\livekit-server.exe --dev --config livekit.local.yaml
-```
-
-```powershell
-# Terminal 2 - repository root
-cd voice-runtime
-uv run python -m app.main dev
-```
-
-```powershell
-# Terminal 3 - repository root
 npm run dev
 ```
 
-Open http://localhost:5173, click voice and allow microphone access. Allow is
-remembered on this browser; ending the conversation stops microphone capture.
-Restart the relevant process after changing its `.env`. The worker CLI currently
-does not hot-reload Python changes. Do not run a second LiveKit server on the same
-ports. A connection error is not proof that a provider key is invalid.
-
-Python 3.13 and uv are required for the worker. No Voice-Starter repository or its
-commit history is needed to run Sakshi. The copied subset is self-contained.
-For text-only model assistance with read-aloud off, only the selected LLM key is
-required; unused STT/TTS clients are not constructed. Microphone sessions and cloud
-readback require their corresponding speech credentials.
-
-Provider selection can use `STT_PROVIDER`, `LLM_PROVIDER`, `TTS_PROVIDER`, models,
-languages and voices, or reviewed YAML profiles. Restart the worker/new session
-after a change. The application remains Sakshi; starter demo UI, examples,
-PostgreSQL/Redis and MCP services are not part of this integration.
-The optional local LiveKit installer is included only for Windows development.
-
-The default Sarvam path uses `saaras:v4`/`codemix` and native streaming `bulbul:v3`
-with `shubh`. The pinned 1.8.12 plugin supports both constructors and Telugu,
-Hindi and Indian English. `sarvam_realtime` is an explicitly selected, separately
-subscribed provider; that installed constructor pins `saaras:v3-realtime` and does
-not accept a `model` argument. V4 Flash TTS requires compatible per-language voice
-names. Do not reuse v3 speaker names with v4 Flash. Model/voice support is validated
-before inference. See [Sarvam compatibility evidence](docs/SARVAM_COMPATIBILITY.md).
-Provider fallback requires explicit compatible configuration, never silent vendor changes.
-
-## Financial and conversation behavior
-
-- Money uses safe integer paise; no model or floating-point ledger arithmetic.
-- Corrections invalidate earlier confirmation. Duplicate transactions require a decision.
-- Same operation/call IDs cannot repeat a side effect or change their argument meaning.
-- Queries support earned, received and closing balance, named/all employers and date ranges.
-  Last N days includes today; N months ago means that past calendar month.
-  Closing balances carry earlier debt; advances do not cancel another employer's debt.
-- Native history handles open-ended follow-ups; tools fetch current notebook facts.
-  Offline language understanding remains a bounded English/Telugu/Hindi grammar.
-- New speech interrupts native audio/tool reads. Disconnect invalidates stale callbacks;
-  an uncertain save must be checked on screen, never assumed rolled back.
-- Combined work/payment entries share a date. Use separate entries for different dates.
-- Statements use preview + browser print-to-PDF; WhatsApp remains an explicit draft handoff.
-- The existing frontend, supplied palette, responsive navigation and manual voice-panel
-  disclosure are preserved; this branch changes architecture, not product features.
-
-## Checks
+Terminal 2, from the same directory:
 
 ```powershell
-npm test
-npm run build
-npm run test:browser
-cd voice-runtime
-uv run pytest -q
-uv run ruff check app tests
+npm run backend
 ```
 
-Browser checks require Playwright's Chromium (`npx playwright install chromium`)
-or an installed Chrome channel. They exercise the production app with synthetic
-voice failures. Unit tests exercise the native tool boundary, privacy/identity,
-replay, corrections, confirmations and actual provider constructors without inference.
-Live speech quality, hosted tool selection and physical interruption latency require
-working credentials, a running LiveKit server and microphone/speakers. Mocked tests
-are not evidence of live multilingual accuracy. Verification is recorded separately.
+Open **http://localhost:5173**. Wait for the backend's worker-registration message,
+then use voice and approve microphone access. No manual LiveKit or Python terminal
+is needed. Do not keep the old manually launched worker running: close its terminal
+before starting the new backend. An already-running, authenticated local media
+server can be reused and is left running when Sakshi exits.
+
+Ctrl+C in the backend terminal stops accepting sessions, drains/closes its native
+worker, closes the API and stops its owned media process. It never kills a reused
+media service or an unrelated process occupying a port. API defaults to 8787;
+internal media uses 7880/7881/7882 and worker health uses 8788. Services bind locally.
+Restart the backend after `.env` or Python changes. `npm run backend` deliberately
+does not hot-reload the worker while a financial conversation is active.
+
+Leave `LIVEKIT_ENABLED=false` for zero-key operation. The backend then starts only
+the API. Typed/local parsing and IndexedDB remain usable, and browser speech has
+its own consent flow. Browser-vendor speech is not guaranteed offline.
+
+## Architecture
+
+```text
+Sakshi React frontend
+    -> Sakshi application API
+        -> backend supervisor
+            -> internal local LiveKit media transport
+            -> internal Python Voice-Starter engine
+                -> selected STT / LLM / TTS providers
+                -> authenticated device notebook tools
+                    -> existing conversation executor / IndexedDB ledger
+```
+
+There is one inference/session engine: Voice-Starter's native AgentSession,
+provider registry/catalogs/factories/profiles, streaming, VAD, interruptions,
+cancellation, fallback guards and typed tool executor. The supervisor manages
+processes only. Browser WebRTC audio connects directly to the backend-managed
+local transport; Express is the control API, not an audio/inference proxy.
+
+Express is retained for existing token issuance, request validation, consent
+headers, usage controls and optional static serving. Python remains responsible
+for native speech/model sessions. Reimplementing either working runtime to remove
+a language boundary would introduce unnecessary migration risk. All files are
+inside this repository; no sibling Voice-Starter checkout is needed.
+
+The browser keeps authoritative records, arithmetic and financial confirmation.
+Native tools can query and propose drafts; no model save/approve tool is added.
+This phase does not redesign conversation intelligence or financial behavior.
+See [architecture/lifecycle details](docs/ARCHITECTURE.md),
+[upstream provenance](voice-runtime/UPSTREAM.md), and
+[Sarvam SDK compatibility](docs/SARVAM_COMPATIBILITY.md).
+
+## Availability and recovery
+
+`GET /api/health` returns actual internal-service status and ownership, text/speech
+readiness, fixed failure reasons and credential-presence flags. It never returns
+keys, employer records, transcripts or private provider responses. Successful
+registration/configuration is **not** a successful paid inference test.
+
+The API stays available in degraded voice mode if setup, configuration, credentials
+or worker startup fails. Token issuance returns 503 until the requested voice
+stages are ready. If a service later stops, monitoring withdraws readiness. Native
+SDK reconnection remains in charge of temporary media interruptions; the supervisor
+does not create a second inference pipeline or blindly restart conversations.
+
+Common reasons include `setup_required`, `invalid_voice_configuration`,
+`worker_health_port_occupied`, `media_port_occupied_or_credentials_mismatch`, and
+`worker_registration_failed`. Check root `.env`, run setup when indicated, and
+restart the backend. Occupied ports are reported, never freed by killing strangers.
+
+Provider fallback is explicit and compatibility-checked; language/voice/model
+availability still depends on the provider account. The pinned Sarvam normal and
+realtime adapters have distinct supported model/options. See the compatibility doc.
+
+## Local security and existing behavior
+
+- Root `.env`, local executables, runtime config, setup markers and process locks
+  are ignored by Git. Provider credentials remain backend-side.
+- The anonymous token issuer is local-development only; production/public voice
+  requires authenticated room authorization and is not enabled by this launcher.
+- Same-origin checks, microphone consent, short-lived room grants, request limits,
+  bounded tools and financial confirmations remain in place.
+- Existing provider retry/timeout and voice performance settings are unchanged.
+- Records stay in browser IndexedDB at their original origin. Use the same browser
+  and http://localhost:5173 to see existing records. Offline UI availability still
+  depends on the installed service-worker shell.
+- PDF uses the existing browser print/save flow. Reversal is append-only; the
+  redesign does not silently delete financial records.
+
+## Optional static/offline deployment
+
+The existing Dockerfile/Compose configuration is retained only for its functional
+zero-key static notebook use case. It is not required for local development and
+is not a complete managed native-voice deployment. `npm run build` and `npm start`
+also retain the existing static-app path. No Cloud account or Docker service was
+added to the two-command local architecture.
+
+## Verification status
+
+The backend restructure was initially reviewed in source without execution.
+The subsequent authorized Speak reliability phase at `9e0535e` passed the production build,
+124 focused TypeScript regressions and 16 Python regressions. These use local
+state and mocked transports; no browser automation or live provider calls were run.
+Live multilingual quality, mobile interactions and interruption latency remain
+separate verification work. The build reports a large lazy-loaded voice chunk.
+The final action/presentation refinement after that commit has not been built or
+tested, per instruction. Its regression code is updated for later verification.
+
+## Unified conversations
+
+Consented online typing and speech use one native AgentSession and LLM tool loop.
+Typing bypasses STT. Muting the microphone keeps the conversation connected; a
+text-only connection upgrades through a new native room when microphone publishing
+or previously uninitialized speech output is explicitly requested. Enabling output
+does not enable capture. Device-owned drafts and bounded recent history
+survive that transition. The panel respects manual collapse across navigation and
+only follows new messages while you are near the bottom.
+
+Native input and response IDs track request admission separately from completion.
+An interrupted request remains available through **Continue request**, even after
+the composer cleared. Continuation reconciles stable ledger operation IDs first.
+Leaving Speak mutes capture; returning does not automatically restart it.
+
+Financial tools prepare/revise one stable draft and offer one final review.
+A review becomes actionable only after its financial facts have been presented
+visually or its controlled native readout has actually played with audio enabled.
+Response generation alone cannot establish presentation. Queries, corrections and expiration
+invalidate the authoritative Save state.
+A later user response is interpreted by the LLM; the device checks the exact review,
+draft revision, real input turn, single-use authorization and unchanged ledger before
+saving. The on-screen Save button is an explicit alternative. Read-only queries need
+no approval. Offline compatibility is labelled and explicitly selectable; a failed
+online send is never silently parsed locally. Unsent text remains available for retry.
+
+See [conversation boundaries and verification limits](docs/CONVERSATION.md).

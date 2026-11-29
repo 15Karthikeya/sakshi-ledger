@@ -1,4 +1,5 @@
-import { commandToParsed } from "../nlu/commandAdapter";
+import { NotebookState } from "./notebookState";
+import type { ReviewView } from "./lifecycle";
 import { queryLedger } from "../domain/queries";
 import type { LedgerQuery } from "../nlu/queries";
 import { ui } from "../i18n/ui";
@@ -26,7 +27,6 @@ import {
   type IntentResolver,
   type Parsed,
   type ParseContext,
-  parseUtterance,
 } from "../nlu/parser";
 
 export type Phase =
@@ -66,6 +66,10 @@ type Pending =
   | { type: "PICK_RECORD"; records: Transaction[] };
 
 export interface DraftView {
+  operation?: "entry" | "correction" | "reversal";
+  original?: { id: string; amountPaise: number; date: string; type: Transaction["type"]; employerName: string };
+  id?: string;
+  status?: "incomplete" | "review" | "saving" | "saved" | "cancelled" | "uncertain";
   employerName?: string;
   earnedPaise?: number;
   paidPaise?: number;
@@ -75,6 +79,15 @@ export interface DraftView {
   version: number;
 }
 export interface Reply {
+  turnId?: string;
+  actions?: import("./lifecycle").DraftActions;
+  review?: ReviewView;
+  reviewId?: string;
+  history?: Transaction[];
+  historyTruncated?: boolean;
+  historyOffset?: number;
+  historyNextOffset?: number;
+  missing?: string[];
   ignored?: boolean;
   say: string;
   phase: Phase;
@@ -115,6 +128,10 @@ export class ConversationController {
   private confirmationOfferedAt = 0;
   private time() {
     return (this.d.now?.() ?? new Date()).getTime();
+  }
+  private onlineState?: NotebookState;
+  get online(): NotebookState {
+    return this.onlineState ??= new NotebookState(this.d.ledger, this.d.getLang, this.d.newId, this.d.now);
   }
   constructor(private d: ControllerDeps) {}
 
@@ -223,38 +240,10 @@ export class ConversationController {
       this.phase = "CLARIFYING";
     }
   }
-  /** Native model proposals enter the same domain executor, never another parser. */
-  propose(command: unknown, signal?: AbortSignal) {
-    return this.handle("", signal, command);
-  }
-  /** Only actual user input may answer confirmations or select a pending choice. */
-  async preflight(
-    text: string,
-    signal?: AbortSignal,
-  ): Promise<Reply | undefined> {
-    const parsed = parseUtterance(
-      text,
-      this.context(await this.d.ledger.employers(), signal),
-    );
-    const direct = ["CONFIRM", "CANCEL", "REPEAT"].includes(parsed.intent);
-    const selection =
-      this.pending &&
-      ((this.pending.type === "PICK_EMPLOYER" &&
-        parsed.employer.status === "match") ||
-        (this.pending.type === "DUPLICATE" && !!classifyDuplicate(text)) ||
-        (this.pending.type === "PICK_RECORD" &&
-          /^(?:[1-9]|first|second|third|fourth|fifth)$/i.test(text.trim())) ||
-        (this.pending.type === "ADD_EMPLOYER" && (parsed.yes || parsed.no)) ||
-        (this.pending.type === "AMOUNT_KIND" && !!classifyKind(text)));
-    if (direct || selection || parsed.invalidAmount || parsed.negatedPayment)
-      return this.handle(text, signal);
-    return undefined;
-  }
-
+  /** Explicit offline compatibility only. Online turns use NotebookState. */
   async handle(
     text: string,
     signal?: AbortSignal,
-    proposal?: unknown,
   ): Promise<Reply> {
     if (this.busy)
       return {
@@ -268,10 +257,7 @@ export class ConversationController {
     try {
       const employers = await this.d.ledger.employers();
       const context = this.context(employers, signal);
-      const parsed =
-        proposal === undefined
-          ? await this.d.resolver.resolve(text, context)
-          : commandToParsed(proposal, "", context);
+      const parsed = await this.d.resolver.resolve(text, context);
       signal?.throwIfAborted();
       if (parsed.negatedPayment) return await this.denyPayment(parsed);
       if (parsed.invalidAmount) {
@@ -301,26 +287,16 @@ export class ConversationController {
         }
         return r;
       }
-      if (proposal !== undefined && this.pending) {
-        const pending = this.pending.type;
-        if (
-          ["ADD_EMPLOYER", "PICK_EMPLOYER", "EMPLOYER_NAME"].includes(
-            pending,
-          ) &&
-          parsed.employer.status !== "none"
-        ) {
-          return await this.applyEmployer(parsed.employer);
-        }
-        if (
-          ["AMOUNT", "AMOUNT_KIND", "WHAT_CHANGE"].includes(pending) &&
-          (parsed.earnedPaise !== undefined ||
-            parsed.paidPaise !== undefined ||
-            parsed.neutralPaise !== undefined ||
-            parsed.date ||
-            parsed.employer.status !== "none")
-        ) {
-          this.pending = null;
-          return await this.applyCorrection(parsed);
+      if (this.draft && this.pending && ["EMPLOYER_NAME", "PICK_EMPLOYER", "ADD_EMPLOYER"].includes(this.pending.type) &&
+        !["CONFIRM", "CANCEL", "REPEAT"].includes(parsed.intent)) {
+        const d = this.draft;
+        const before = JSON.stringify([d.earnedPaise, d.paidPaise, d.date, d.work]);
+        if (parsed.earnedPaise !== undefined) d.earnedPaise = parsed.earnedPaise;
+        if (parsed.paidPaise !== undefined) d.paidPaise = parsed.paidPaise;
+        if (parsed.date) { d.date = parsed.date; d.needsDate = false; }
+        if (parsed.work) d.work = parsed.work;
+        if (before !== JSON.stringify([d.earnedPaise, d.paidPaise, d.date, d.work])) {
+          d.version++; this.confirmationOfferedAt = 0;
         }
       }
       if (this.pending) return await this.handlePending(parsed, text);
@@ -334,7 +310,6 @@ export class ConversationController {
           phase: this.phase,
           expectsAnswer: false,
         };
-      if (proposal !== undefined) this.invalidateConfirmation();
       console.error(e);
       this.phase = "ERROR";
       return this.reply(this.m().error());

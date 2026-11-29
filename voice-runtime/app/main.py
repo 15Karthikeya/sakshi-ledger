@@ -3,7 +3,9 @@
 import asyncio
 import json
 import logging
+import os
 import sys
+import time
 from dataclasses import replace
 
 from livekit.agents import AgentServer, JobContext, cli, room_io
@@ -16,7 +18,14 @@ from app.config.settings import ConfigurationError, load_settings
 from app.providers.factory import preload_provider_plugins
 from app.providers.pipeline import create_session
 from app.providers.registry import ProviderError, registry
-from app.services.notebook import NotebookBridge, install_notebook_rpc, prepare_turn
+from app.services.notebook import (
+    NotebookBridge,
+    install_notebook_rpc,
+    install_response_receipts,
+    prepare_turn,
+    restore_history,
+    turn_context,
+)
 from app.services.workbench import install_workbench
 
 logger = logging.getLogger("sakshi.voice")
@@ -31,18 +40,26 @@ class SakshiAgent(MainAgent):
         text = new_message.text_content
         if not text:
             raise StopResponse()
+        if len(text) > 1000:
+            self.bridge.turn_id = None
+            await self.bridge.call("invalidate")
+            raise StopResponse()
         async with self.bridge.lock:
-            if await prepare_turn(self.bridge, self.session, text):
+            result = await prepare_turn(self.bridge, self.session, text, new_message.id, new_message.created_at)
+            if result.get("generate") is False:
                 raise StopResponse()
+            turn_context(turn_ctx, result)
         # Native chat history supplies language context. Current device facts must
         # be fetched with notebook_context, never cached employer IDs/balances.
 
 
-def language_settings(settings, lang):
+def language_settings(settings, lang, *, input_enabled=True, output_enabled=True):
     if lang not in {"te-IN", "hi-IN", "en-IN"}:
         raise ConfigurationError("Unsupported notebook language")
     configs = {}
     for category in ("stt", "tts"):
+        if (category == "stt" and not input_enabled) or (category == "tts" and not output_enabled):
+            continue
         config = replace(getattr(settings, category), language=lang)
         # Language-specific v4 voice is selected from explicit reviewed config.
         if (
@@ -50,8 +67,6 @@ def language_settings(settings, lang):
             and config.provider == "sarvam"
             and config.model == "bulbul:v4-flash"
         ):
-            import os
-
             voice = os.getenv("SARVAM_SPEAKER_" + lang[:2].upper(), "")
             if not voice:
                 raise ConfigurationError(
@@ -66,6 +81,8 @@ def language_settings(settings, lang):
         for f in settings.fallbacks
     )
     for f in fallbacks:
+        if (f.category == "stt" and not input_enabled) or (f.category == "tts" and not output_enabled):
+            continue
         validate_model_options(f, registry.get(f.category, f.provider))
     return replace(
         settings,
@@ -81,13 +98,19 @@ async def voice_session(ctx: JobContext):
     identity, lang = metadata.get("identity"), metadata.get("lang")
     if not isinstance(identity, str) or not identity or len(identity) > 100:
         raise ConfigurationError("Invalid trusted dispatch identity")
-    config = language_settings(load_settings(), lang)
+    config = language_settings(
+        load_settings(), lang,
+        input_enabled=not metadata.get("textOnly", False),
+        output_enabled=metadata.get("audio", True) is not False,
+    )
     await ctx.connect()
     await ctx.wait_for_participant(identity=identity)
     bridge = NotebookBridge(ctx.room, identity)
     orchestrator = build_orchestrator(config, bridge)
     orchestrator.state.actor_id = identity
-    context = await bridge.context()
+    # Employer hints are an STT concern. Text/readback sessions do not need a
+    # microphone or notebook-context handshake just to start native playback.
+    context = {} if metadata.get("textOnly", False) else await bridge.context()
     names = tuple(
         e["name"]
         for e in context.get("context", {}).get("employers", [])
@@ -149,6 +172,9 @@ async def voice_session(ctx: JobContext):
         ),
         record=False,
     )
+    await restore_history(agent, bridge)
+    install_response_receipts(ctx, session, bridge)
+
     await install_workbench(ctx, session, lang, orchestrator)
     install_notebook_rpc(ctx, session, agent, bridge)
     await ctx.room.local_participant.set_attributes(
@@ -157,9 +183,13 @@ async def voice_session(ctx: JobContext):
 
     # No unsolicited model greeting/action: wait for the user's request.
     async def expire():
-        await asyncio.sleep(300)
-        bridge.close()
-        ctx.shutdown(reason="session_limit")
+        while not bridge.closed:
+            await asyncio.sleep(30)
+            # Idle cleanup rather than a five-minute wall-clock cutoff mid-task.
+            if time.monotonic() - bridge.last_activity > 900:
+                bridge.close()
+                ctx.shutdown(reason="conversation_idle")
+                return
 
     expiry = asyncio.create_task(expire())
 
@@ -178,6 +208,8 @@ def create_server():
             (settings.stt, settings.llm, settings.tts, *settings.fallbacks)
         )
     server = AgentServer(
+        host="127.0.0.1",
+        port=int(os.environ.get("VOICE_WORKER_PORT", "8788")),
         drain_timeout=30,
         shutdown_process_timeout=140,
         **(
