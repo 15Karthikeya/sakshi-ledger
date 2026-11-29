@@ -226,3 +226,5 @@ Atomic storage, repeat-confirmation protection, append-only corrections and priv
 
 The three summary cards share label/amount grid rows, so wrapped Telugu/Hindi labels keep all amounts aligned. Indigo, sand and pale-blue tints identify earned, received and outstanding totals without changing their order or relying on color alone. The top audio icon and composer microphone share one consent-aware start/stop action. Tab navigation remains at the bottom at every breakpoint. Direct browser checks verified amount alignment and bottom navigation for English, Telugu and Hindi at 320, 390 and 1440 pixels.
 The three focused browser regressions passed, including the top icon opening consent/capture and manual collapse across the reply.
+
+Responsive correction: phone/tablet widths below 900px keep bottom navigation; laptop widths restore the sidebar. The phone shell keeps navigation outside the scrolling content and limits header text beside the voice control. Narrow-phone, landscape/large-text, responsive-screen and multilingual alignment checks passed (3 browser scenarios). This supersedes the earlier all-breakpoint bottom-navigation note.

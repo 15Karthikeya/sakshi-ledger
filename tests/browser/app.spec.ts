@@ -985,7 +985,7 @@ test("manual voice collapse survives recognition and reply, then fresh capture o
   await expect(page.getByRole("log")).toBeVisible();
 });
 
-test("translated totals align and bottom tabs remain visible", async ({
+test("translated totals align with responsive phone and laptop navigation", async ({
   page,
 }) => {
   await english(page);
@@ -1004,7 +1004,11 @@ test("translated totals align and bottom tabs remain visible", async ({
       expect(Math.max(...positions) - Math.min(...positions)).toBeLessThan(1);
       const nav = await page.locator(".app-shell > nav").boundingBox();
       expect(nav!.y + nav!.height).toBeLessThanOrEqual(845);
-      expect(nav!.y).toBeGreaterThan(700);
+      if (width < 900) expect(nav!.y).toBeGreaterThan(700);
+      else {
+        expect(nav!.x).toBeLessThan(200);
+        expect(nav!.width).toBeLessThan(240);
+      }
       expect(
         await page
           .locator(".conversation-totals > div")

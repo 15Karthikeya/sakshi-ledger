@@ -2045,27 +2045,30 @@ input::placeholder {
   background: #d5e5f6;
   border-color: #8caed1;
 }
-/* Keep tab switching at the bottom, including wide preview windows. */
-@media (min-width: 900px) {
+/* Phones/tablets retain the compact bottom bar. Laptops use the sidebar above. */
+@media (max-width: 899px) {
   .app-shell {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 68px minmax(0, 1fr) auto;
-  }
-  .app-shell > header {
-    grid-column: 1;
-  }
-  .app-shell > main {
-    grid-column: 1;
-    grid-row: 2;
+    width: 100%;
+    height: 100dvh;
+    overflow: hidden;
   }
   .app-shell > nav {
-    grid-column: 1;
-    grid-row: 3;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    padding: 6px 12px max(6px, env(safe-area-inset-bottom));
+    position: relative;
+    z-index: 5;
   }
-  .app-shell > nav button {
-    justify-content: center;
+  .app-shell > main {
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
+@media (max-width: 600px) {
+  .conversation-heading > div:first-child {
+    max-width: calc(50% - 44px);
+  }
+  .voice-panel .conversation-heading {
+    min-height: 108px;
+  }
+  .conversation-totals > div {
+    min-width: 0;
   }
 }
