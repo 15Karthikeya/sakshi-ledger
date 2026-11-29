@@ -461,3 +461,164 @@ test("missing JavaScript returns 404 instead of the SPA shell", async ({
   expect(response.status()).toBe(404);
   expect(await response.text()).not.toContain("<html");
 });
+
+test("model tools require consent, preserve review, and invalidate an uncertain correction", async ({
+  page,
+}) => {
+  let calls = 0;
+  await page.route("**/api/health", (route) =>
+    route.fulfill({ json: { llm: true, sarvam: false } }),
+  );
+  await page.route("**/api/interpret", (route) => {
+    calls++;
+    expect(route.request().headers()["x-sakshi-cloud-consent"]).toBe("on");
+    const { text, context } = route.request().postDataJSON();
+    expect(context.lang).toBe("en-IN");
+    const command =
+      text === "Actually 600"
+        ? { operation: "revise_entry", amount: "600" }
+        : text === "that amount is uncertain"
+          ? { operation: "request_clarification", uncertainty: "ambiguous" }
+          : {
+              operation: "prepare_entry",
+              employerName: "Anjali",
+              earned: "750",
+            };
+    return route.fulfill({ json: command });
+  });
+  await english(page);
+  await command(page, "Sharma worked 500");
+  await command(page, "cancel");
+  expect(calls).toBe(0);
+  await page.getByText("Settings", { exact: true }).click();
+  await page
+    .getByRole("checkbox", { name: "Allow cloud understanding", exact: false })
+    .check();
+  await page.screenshot({
+    path: "test-results/understanding-settings-phone.png",
+    fullPage: true,
+  });
+  await command(page, "Anjali owes me for today's shift");
+  await command(page, "yes"); // explicitly add employer
+  await expect(
+    page.getByRole("button", { name: "Yes, save", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".balance-display")).toHaveText("₹0");
+  await command(page, "that amount is uncertain");
+  await expect(
+    page.getByRole("button", { name: "Yes, save", exact: true }),
+  ).toHaveCount(0);
+  await command(page, "yes");
+  await expect(page.locator(".balance-display")).toHaveText("₹0");
+  await command(page, "Actually 600");
+  await page.getByRole("button", { name: "Yes, save", exact: true }).click();
+  await expect(page.locator(".balance-display")).toHaveText("₹600");
+  expect(calls).toBe(3);
+});
+
+test("model outage falls back to useful local parsing and does not retry each turn", async ({
+  page,
+}) => {
+  let calls = 0;
+  await page.route("**/api/health", (route) =>
+    route.fulfill({ json: { llm: true, sarvam: false } }),
+  );
+  await page.route("**/api/interpret", (route) => {
+    calls++;
+    return route.fulfill({ status: 503, json: { error: "offline" } });
+  });
+  await english(page);
+  await page.getByText("Settings", { exact: true }).click();
+  await page
+    .getByRole("checkbox", { name: "Allow cloud understanding", exact: false })
+    .check();
+  await command(page, "Nirmala earned 750");
+  await command(page, "yes");
+  await command(page, "yes");
+  await expect(page.locator(".balance-display")).toHaveText("₹750");
+  await command(page, "Nirmala received 125");
+  await command(page, "yes");
+  await expect(page.locator(".balance-display")).toHaveText("₹625");
+  expect(calls).toBe(1);
+  await expect(
+    page.getByText("Local understanding active", { exact: true }),
+  ).toBeVisible();
+});
+
+test("leaving Speak aborts model interpretation before it can create a draft", async ({
+  page,
+}) => {
+  let requested = false,
+    release!: () => void;
+  await page.route("**/api/health", (route) =>
+    route.fulfill({ json: { llm: true, sarvam: false } }),
+  );
+  await page.route("**/api/interpret", async (route) => {
+    requested = true;
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await route
+      .fulfill({
+        json: {
+          operation: "prepare_entry",
+          employerName: "Anjali",
+          earned: "999",
+        },
+      })
+      .catch(() => {});
+  });
+  await english(page);
+  await page.getByText("Settings", { exact: true }).click();
+  await page
+    .getByRole("checkbox", { name: "Allow cloud understanding", exact: false })
+    .check();
+  await command(page, "Anjali earned 750");
+  await expect.poll(() => requested).toBe(true);
+  await page.getByRole("button", { name: "Ledger", exact: true }).click();
+  release();
+  await page.getByRole("button", { name: "Speak", exact: true }).click();
+  await expect(page.getByLabel("Type your entry")).toBeEnabled();
+  await expect(page.locator(".review-card")).toHaveCount(0);
+  await expect(page.locator(".balance-display")).toHaveText("₹0");
+});
+
+test("LiveKit needs explicit session consent and a failed session recovers to typing", async ({
+  page,
+}) => {
+  let calls = 0;
+  await page.route("**/api/health", (route) =>
+    route.fulfill({ json: { livekit: true, llm: false, sarvam: false } }),
+  );
+  await page.route("**/api/voice-session", (route) => {
+    calls++;
+    return route.fulfill({ status: 403, json: { error: "test disabled" } });
+  });
+  await english(page);
+  const start = page.getByRole("button", {
+    name: "Start voice conversation",
+    exact: true,
+  });
+  await start.click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "streams through LiveKit",
+  );
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Not now", exact: true })
+    .click();
+  expect(calls).toBe(0);
+  await start.click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Allow", exact: true })
+    .click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Could not connect the voice conversation",
+  );
+  expect(calls).toBe(1);
+  await command(page, "Nirmala earned 500");
+  await expect(
+    page.getByRole("status").filter({ hasText: "is new" }),
+  ).toBeVisible();
+});

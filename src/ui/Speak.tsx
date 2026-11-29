@@ -10,6 +10,8 @@ import { PRACTICE, type Mode } from "./session";
 import type { Shared } from "./shared";
 import { cloudReadbackAllowed, microphoneLease } from "./voice";
 import { VoiceConsent } from "./VoiceConsent";
+import { cloudUnderstandingAllowed } from "../nlu/hybrid";
+import type { LiveVoiceSession } from "../voice/liveSession";
 
 interface Props extends Shared {
   mode: Mode;
@@ -17,6 +19,8 @@ interface Props extends Shared {
   setTab: (t: Tab) => void;
   setStatementFor: (id?: string) => void;
   sarvam: boolean;
+  llm: boolean;
+  livekit: boolean;
   setWorkerName: (n: string) => void;
 }
 type CaptureStage = "idle" | "permission" | "listening" | "transcribing";
@@ -33,6 +37,14 @@ export default function Speak(p: Props) {
   const [consent, setConsent] = useState<number | null>(null);
   const [fallback, setFallback] = useState<number | null>(null);
   const [cloudReadback, setCloudReadback] = useState(cloudReadbackAllowed);
+  const [cloudUnderstanding, setCloudUnderstanding] = useState(
+    cloudUnderstandingAllowed,
+  );
+  const interpretation = useRef<AbortController | null>(null);
+  const liveSession = useRef<LiveVoiceSession | null>(null);
+  const liveRequest = useRef<AbortController | null>(null);
+  const [live, setLive] = useState(false);
+  const [liveConsent, setLiveConsent] = useState(false);
   const [meterVisible, setMeterVisible] = useState(false);
   const meterRef = useRef<HTMLDivElement>(null);
   const speechToken = useRef(0),
@@ -40,6 +52,14 @@ export default function Speak(p: Props) {
     processing = useRef(false);
   const capture = useRef<AbortController | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+
+  function stopLive() {
+    liveRequest.current?.abort();
+    liveRequest.current = null;
+    liveSession.current?.close();
+    liveSession.current = null;
+    setLive(false);
+  }
 
   function stopSpeech() {
     speechToken.current++;
@@ -65,6 +85,8 @@ export default function Speak(p: Props) {
       token.current++;
       speechToken.current++;
       capture.current?.abort();
+      interpretation.current?.abort();
+      stopLive();
       capture.current = null;
       kit.playback.stop();
       session.controller.endListening();
@@ -78,6 +100,8 @@ export default function Speak(p: Props) {
     const pause = () => {
       if (document.hidden) {
         cancelCapture();
+        interpretation.current?.abort();
+        stopLive();
         stopSpeech();
       }
     };
@@ -126,9 +150,14 @@ export default function Speak(p: Props) {
     }
   }
 
-  async function process(text: string, endedAt?: number) {
+  async function process(
+    text: string,
+    endedAt?: number,
+    remote?: AbortSignal,
+  ): Promise<Reply | undefined> {
     if (processing.current) return;
     processing.current = true;
+    if (!remote) stopLive();
     setBusy(true);
     cancelCapture();
     stopSpeech();
@@ -140,34 +169,49 @@ export default function Speak(p: Props) {
       setError("");
       metrics.mark("process");
       const start = performance.now();
-      const result = await session.controller.handle(text);
+      const request = new AbortController();
+      interpretation.current = request;
+      const result = await session.controller.handle(
+        text,
+        remote ? AbortSignal.any([request.signal, remote]) : request.signal,
+      );
+      if (session.interpretation) {
+        metrics.record("understanding", session.interpretation.durationMs);
+        metrics.outcome(`understanding_${session.interpretation.outcome}`);
+      }
       if (!result.ignored) metrics.record("intent", performance.now() - start);
       // Refresh even if the screen/language changed after an authorized write.
       await p.refresh();
       if (result.ignored || my !== token.current) return;
       setReply(result);
       if (result.navigate) {
-        await speak(result.say, endedAt);
+        if (!remote) await speak(result.say, endedAt);
         if (my === token.current) {
           p.setStatementFor(result.navigate.employerId);
           p.setTab("statement");
         }
-      } else void speak(result.say, endedAt);
+      } else if (!remote) void speak(result.say, endedAt);
       if (
         result.saved ||
         result.navigate ||
         (result.balances && !result.expectsAnswer)
       )
         metrics.record("taskTime", metrics.since("task"));
+      return result;
     } catch {
       if (my === token.current) setError(t("Save error"));
     } finally {
       processing.current = false;
+      interpretation.current = null;
       setBusy(false);
     }
   }
 
   async function listen(approved = false, providerIndex = 0) {
+    if (liveRequest.current) {
+      stopLive();
+      return;
+    }
     if (processing.current) return;
     if (capture.current) {
       kit.stt.forEach((s) => s.stop());
@@ -303,6 +347,7 @@ export default function Speak(p: Props) {
     processing.current = true;
     setBusy(true);
     cancelCapture();
+    stopLive();
     stopSpeech();
     token.current++;
     try {
@@ -313,7 +358,9 @@ export default function Speak(p: Props) {
         localStorage.removeItem("sakshi.micConsent.sarvam");
         localStorage.removeItem("sakshi.micConsent.browser");
         localStorage.removeItem("sakshi.cloudReadback");
+        localStorage.removeItem("sakshi.cloudUnderstanding");
         setCloudReadback(false);
+        setCloudUnderstanding(false);
       } catch {
         /* optional preference */
       }
@@ -328,6 +375,46 @@ export default function Speak(p: Props) {
     } finally {
       processing.current = false;
       setBusy(false);
+    }
+  }
+
+  async function startLive() {
+    const request = new AbortController();
+    liveRequest.current = request;
+    setLiveConsent(false);
+    cancelCapture();
+    stopSpeech();
+    setError("");
+    setLive(true);
+    try {
+      const { LiveVoiceSession } = await import("../voice/liveSession");
+      if (request.signal.aborted || document.hidden) {
+        setLive(false);
+        return;
+      }
+      const voice = new LiveVoiceSession(
+        async (input, signal) => {
+          const result = await process(input.text, undefined, signal);
+          return { say: result?.say ?? "", ignored: result?.ignored };
+        },
+        () => {
+          if (liveRequest.current === request) {
+            setLive(false);
+            liveSession.current = null;
+            liveRequest.current = null;
+          }
+        },
+      );
+      liveSession.current = voice;
+      await voice.start(lang);
+      if (request.signal.aborted) voice.close();
+    } catch {
+      const canceled = request.signal.aborted;
+      if (liveRequest.current === request) stopLive();
+      if (!canceled) {
+        setLive(false);
+        setError(t("Live voice failed"));
+      }
     }
   }
 
@@ -466,6 +553,20 @@ export default function Speak(p: Props) {
       {error && (
         <p role="alert" className="error-note mt-4">
           {error}
+        </p>
+      )}
+      {p.livekit && (
+        <button
+          className="secondary-button mt-4 w-full"
+          disabled={busy || captureActive}
+          onClick={() => (live ? stopLive() : setLiveConsent(true))}
+        >
+          {t(live ? "End voice conversation" : "Start voice conversation")}
+        </button>
+      )}
+      {live && (
+        <p className="mt-2 text-sm" role="status">
+          {t("Live voice active")}
         </p>
       )}
       {fallback !== null && stage === "idle" && (
@@ -648,6 +749,36 @@ export default function Speak(p: Props) {
       <details className="settings-panel mt-6">
         <summary>{t("Settings")}</summary>
         <div className="grid gap-4 py-3">
+          <p className="text-sm" role="status">
+            {t(
+              session.interpretation?.engine === "llm"
+                ? "Cloud understanding active"
+                : "Local understanding active",
+            )}
+          </p>
+          <label className="consent-setting">
+            <input
+              type="checkbox"
+              disabled={!p.llm}
+              checked={cloudUnderstanding}
+              onChange={(e) => {
+                interpretation.current?.abort();
+                try {
+                  localStorage.setItem(
+                    "sakshi.cloudUnderstanding",
+                    e.target.checked ? "on" : "off",
+                  );
+                } catch {
+                  /* denied by default */
+                }
+                setCloudUnderstanding(cloudUnderstandingAllowed());
+              }}
+            />
+            <span>
+              {t("Allow cloud understanding")}
+              <small className="block">{t("Understanding privacy")}</small>
+            </span>
+          </label>
           <label className="field-label">
             {t("Your name")}
             <input
@@ -660,12 +791,13 @@ export default function Speak(p: Props) {
           <p className="text-sm">
             {t(p.sarvam ? "Cloud privacy" : "Browser privacy")}
           </p>
-          <label className="flex items-start gap-3 text-sm">
+          <label className="consent-setting">
             <input
               type="checkbox"
               checked={cloudReadback}
               onChange={(e) => {
                 stopSpeech();
+                stopLive();
                 try {
                   localStorage.setItem(
                     "sakshi.cloudReadback",
@@ -727,6 +859,15 @@ export default function Speak(p: Props) {
             setConsent(null);
             void listen(true, consent);
           }}
+        />
+      )}
+      {liveConsent && (
+        <VoiceConsent
+          lang={lang}
+          cloud
+          help={t("Live voice privacy")}
+          close={() => setLiveConsent(false)}
+          allow={() => void startLive()}
         />
       )}
     </section>

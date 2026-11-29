@@ -18,6 +18,9 @@ services:
       VOICE_DAILY_REQUESTS: "${VOICE_DAILY_REQUESTS:-1000}"
       VOICE_CONCURRENCY: "${VOICE_CONCURRENCY:-8}"
       TRUST_PROXY: "${TRUST_PROXY:-}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_MODEL: "${LLM_MODEL:-}"
+      LLM_BASE_URL: "${LLM_BASE_URL:-https://generativelanguage.googleapis.com/v1beta/openai/}"
     healthcheck:
       test:
         [

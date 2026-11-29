@@ -4,7 +4,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
-COPY index.html tsconfig.json vite.config.ts postcss.config.js tailwind.config.js ./
+COPY index.html tsconfig.json tsconfig.server.json vite.config.ts postcss.config.js tailwind.config.js ./
 COPY public ./public
 COPY server ./server
 COPY src ./src
@@ -22,4 +22,4 @@ COPY --from=build /app/dist-server ./dist-server
 
 USER node
 EXPOSE 3000
-CMD ["node", "dist-server/index.js"]
+CMD ["node", "dist-server/server/index.js"]

@@ -1,5 +1,51 @@
 # Release audit
 
+## Conversation orchestration branch
+
+This section supersedes the previous MVP audit below for branch
+`feat/conversation-orchestrator`.
+
+- Production build and TypeScript: passed.
+- TypeScript unit/storage/transport tests: 139 passed across 10 suites.
+- Browser suite: 17 passed in local Chromium against the production build;
+  the four new consent/model/LiveKit recovery checks were rerun after final UI changes.
+- Native Python worker checks: 6 passed against pinned LiveKit Agents 1.8.12.
+  Provider construction/capabilities, RPC output, no retry on timeout, cancellation,
+  ignored turns and the turn budget are checked without paid calls.
+- npm dependency installation audit: zero reported vulnerabilities.
+- Visual inspection: cloud understanding/readback settings at phone width;
+  checkbox size/shrink was corrected following screenshot inspection.
+
+The local interpreter now composes amount spans and action cues jointly, handles
+both clause orders, preserves uncertainty and separates date digits from money.
+Employer script matching uses a generic consonant fold over notebook names;
+the previous demo-surname substitution table was removed. Collisions ask for a
+choice. Native language number vocabularies and grammar rules remain explicit data;
+this is not an open-ended local language model or guaranteed arbitrary transliteration.
+
+Model proposals share the existing financial dialogue controller. Strict command
+validation excludes save/approve/delete tools, converts decimal money to integer
+paise and rejects unknown fields, invalid dates and invented employer IDs. No key
+or consent means no model request. Model failure/invalid output uses the local
+interpreter with a 30-second circuit breaker. Leaving the screen or revoking
+consent aborts pending interpretation before draft mutation.
+
+The optional LiveKit worker transports streaming speech to the same interpretation
+path through authenticated-in-room agent RPC. A ready handshake precedes microphone
+capture. Browser deduplication rejects conflicting turn IDs, bounds retained results
+and holds the microphone lease through late permission resolution. The worker
+speaks only the browser's verified reply, with no second LLM conversation loop.
+Token grants are room-scoped, expire after five minutes and publish microphone only.
+Anonymous issuance requires explicit development mode and is disabled in production.
+Worker sessions cap time/turns; native speech consumption is separate from Node's
+HTTP provider limiter. See README for deployment and quota boundaries.
+
+Not verified: real model tool accuracy, paid streaming speech, a complete physical
+LiveKit call, audible native-language quality, noisy-room recognition, or physical
+end-to-end latency. Browser model responses/speech and RPCs were mocked. SDK
+construction tests prove interface compatibility, not provider integration success.
+The native SDK is a separate lazy-loaded bundle; zero-key typing does not load it.
+
 ## Current improvement branch verification
 
 This section supersedes the inherited release audit below. The implementation
@@ -130,7 +176,7 @@ Atomic storage, repeat-confirmation protection, append-only corrections and priv
 
 - Both parts of a combined wage command currently share one effective date. Use separate commands for work and payment on different days.
 - Today and yesterday are supported for spoken date handling. Statement date ranges are available on screen. The parser handles its supported phrases and can ask for rephrasing when language is ambiguous.
-- The optional schema-validated LLM fallback and continuous duplex voice are deferred. Voice is intentionally tap-per-turn.
+- Historical note: the original MVP deferred model interpretation and continuous voice. The conversation branch above adds optional model tools and local-development LiveKit sessions.
 - PDF uses browser print-to-PDF. Script rendering and pagination depend on browser and installed fonts.
 - The local workspace was the implementation reference. A Voice Starter repository URL was not supplied.
 - A public deployment, hackathon submission and Git push were outside the requested ZIP delivery.

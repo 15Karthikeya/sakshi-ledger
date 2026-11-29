@@ -43,6 +43,9 @@ export default function App() {
   const [online, setOnline] = useState(navigator.onLine);
   const t = ui(lang);
   const [sarvam, setSarvam] = useState(false);
+  const [llm, setLlm] = useState(false);
+  const [livekit, setLivekit] = useState(false);
+  const modelAvailable = useRef(false);
   const [records, setRecords] = useState<{
     session: ReturnType<typeof createSession>;
     employers: Employer[];
@@ -54,7 +57,12 @@ export default function App() {
   langRef.current = lang;
 
   const session = useMemo(
-    () => createSession(mode, () => langRef.current),
+    () =>
+      createSession(
+        mode,
+        () => langRef.current,
+        () => modelAvailable.current,
+      ),
     [mode],
   );
   const currentSession = useRef(session),
@@ -97,7 +105,12 @@ export default function App() {
       })
         .then((r) => r.json())
         .then((j) => {
-          if (!controller.signal.aborted) setSarvam(!!j.sarvam);
+          if (!controller.signal.aborted) {
+            setSarvam(!!j.sarvam);
+            setLlm(!!j.llm);
+            setLivekit(!!j.livekit);
+            modelAvailable.current = !!j.llm;
+          }
         })
         .catch(() => {
           /* Preserve configured provider through a temporary outage. */
@@ -234,6 +247,8 @@ export default function App() {
                 setTab={setTab}
                 setStatementFor={setStatementFor}
                 sarvam={sarvam}
+                llm={llm}
+                livekit={livekit}
                 setWorkerName={(n) => {
                   setWorkerName(n);
                   savePreference("sakshi.name", n);

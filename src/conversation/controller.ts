@@ -181,7 +181,7 @@ export class ConversationController {
     return this.reply(this.m().cancelled());
   }
 
-  async handle(text: string): Promise<Reply> {
+  async handle(text: string, signal?: AbortSignal): Promise<Reply> {
     if (this.busy)
       return {
         ignored: true,
@@ -197,7 +197,20 @@ export class ConversationController {
         employers,
         today: this.today(),
         hasDraft: this.hasDraft(),
+        lang: this.d.getLang(),
+        pending: this.pending?.type,
+        draft: this.draft
+          ? {
+              employerId: this.draft.employer?.id,
+              earnedPaise: this.draft.earnedPaise,
+              paidPaise: this.draft.paidPaise,
+              date: this.draft.date,
+              version: this.draft.version,
+            }
+          : undefined,
+        signal,
       });
+      signal?.throwIfAborted();
       if (parsed.invalidAmount) {
         // An attempted correction invalidates the previous confirmation offer.
         if (this.draft && !this.pending) this.pending = { type: "WHAT_CHANGE" };
@@ -219,6 +232,13 @@ export class ConversationController {
       if (this.draft) return await this.handleDraft(parsed);
       return await this.handleNew(parsed);
     } catch (e) {
+      if (signal?.aborted)
+        return {
+          ignored: true,
+          say: "",
+          phase: this.phase,
+          expectsAnswer: false,
+        };
       console.error(e);
       this.phase = "ERROR";
       return this.reply(this.m().error());
@@ -465,6 +485,7 @@ export class ConversationController {
           this.correctionReadback() + this.m().confirm(this.facts()),
         );
       case "CORRECT":
+      case "CLARIFY":
         return this.applyCorrection(p);
       default:
         return this.reply(this.m().unknown());
@@ -474,7 +495,7 @@ export class ConversationController {
   /** Every correction bumps the version and re-asks: an earlier "yes" can never carry over. */
   private async applyCorrection(p: Parsed): Promise<Reply> {
     const d = this.draft!;
-    if (p.extraAmounts) {
+    if (p.extraAmounts || p.intent === "CLARIFY") {
       this.pending = { type: "WHAT_CHANGE" };
       this.phase = "CLARIFYING";
       this.confirmationOfferedAt = 0;

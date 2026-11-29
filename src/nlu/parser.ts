@@ -1,8 +1,8 @@
-import { addDays } from "../domain/dates";
+import { dateEntities, interpretEntities } from "./entities";
 import type { Employer } from "../domain/types";
 import { resolveEmployer, type EmployerResolution } from "./employers";
-import { extractAmounts, normaliseAmounts, unsafeAmount } from "./numbers";
-import { WORDS, WORK_LABELS, hasAny, norm, tokens } from "./text";
+import { unsafeAmount } from "./numbers";
+import { WORDS, hasAny, norm, tokens } from "./text";
 
 export type Intent =
   | "LOG_WORK"
@@ -38,9 +38,19 @@ export interface ParseContext {
   employers: Employer[];
   today: string;
   hasDraft: boolean;
+  lang?: string;
+  pending?: string;
+  draft?: {
+    employerId?: string;
+    earnedPaise?: number;
+    paidPaise?: number;
+    date: string;
+    version: number;
+  };
+  signal?: AbortSignal;
 }
 
-/** IntentResolver strategy: deterministic parser by default; an LLM fallback could implement the same interface. */
+/** Both local and model interpreters feed the same validated dialogue executor. */
 export interface IntentResolver {
   resolve(text: string, ctx: ParseContext): Promise<Parsed>;
 }
@@ -50,30 +60,12 @@ export class DeterministicResolver implements IntentResolver {
   }
 }
 
-const AMOUNT_BOUNDARY = /(?<![\d,.])\d[\d,]*(?:\.\d+)?/g;
-
-function splitClauses(text: string): string[] {
-  return text.split(CLAUSE_SPLIT).flatMap((clause) => {
-    const occurrences = [...clause.matchAll(AMOUNT_BOUNDARY)];
-    if (occurrences.length !== 2) return [clause];
-    const boundary = occurrences[1].index!;
-    const work = clause.slice(0, boundary);
-    const payment = clause.slice(boundary);
-    return classifyKind(work) === "EARNED" && classifyKind(payment) === "PAID"
-      ? [work, payment]
-      : [clause];
-  });
-}
-
-const CLAUSE_SPLIT =
-  /,(?!\d)|[;।\n]|\.\s| and | aur | mariyu | और | మరియు | but | lekin | inka /;
-
 export function classifyKind(raw: string): "PAID" | "EARNED" | undefined {
   const t = norm(raw),
     tk = tokens(t);
-  if (hasAny(t, tk, WORDS.pay)) return "PAID";
-  if (hasAny(t, tk, [...WORDS.work, ...WORDS.pending])) return "EARNED";
-  return undefined;
+  const paid = hasAny(t, tk, WORDS.pay);
+  const earned = hasAny(t, tk, [...WORDS.work, ...WORDS.pending]);
+  return paid === earned ? undefined : paid ? "PAID" : "EARNED";
 }
 
 export function classifyDuplicate(
@@ -118,72 +110,6 @@ export function classifyDuplicate(
   return undefined;
 }
 
-function extractFields(t: string, ctx: ParseContext) {
-  const clauses = t
-    .split(/,(?!\d)|[;।\n]|\.\s/)
-    .flatMap((clause) => splitClauses(normaliseAmounts(clause)))
-    .map((c) => c.trim())
-    .filter(Boolean);
-  let earned: number | undefined,
-    paid: number | undefined,
-    neutral: number | undefined;
-  let workSeen = false,
-    paySeen = false,
-    found = 0,
-    placed = 0;
-  for (const c of clauses) {
-    const tk = tokens(c);
-    const amts = extractAmounts(c);
-    found += amts.length;
-    const isPay = hasAny(c, tk, WORDS.pay);
-    const isWork = hasAny(c, tk, WORDS.work);
-    if (isPay) paySeen = true;
-    else if (isWork) workSeen = true;
-    const a = amts[0];
-    if (a === undefined) continue;
-    if (isPay && paid === undefined) {
-      paid = a;
-      placed++;
-    } else if (!isPay && isWork && earned === undefined) {
-      earned = a;
-      placed++;
-    } else if (neutral === undefined) {
-      neutral = a;
-      placed++;
-    }
-  }
-  if (workSeen && earned === undefined && neutral !== undefined) {
-    earned = neutral;
-    neutral = undefined;
-  } else if (paySeen && paid === undefined && neutral !== undefined) {
-    paid = neutral;
-    neutral = undefined;
-  }
-  const tk = tokens(t);
-  let date: string | undefined;
-  const yesterday = hasAny(t, tk, WORDS.yesterday);
-  const today = hasAny(t, tk, WORDS.today);
-  const ambiguousDate =
-    (yesterday && today) || tk.includes("kal") || tk.includes("कल");
-  if (!ambiguousDate && yesterday) date = addDays(ctx.today, -1);
-  else if (!ambiguousDate && today) date = ctx.today;
-  const work = WORK_LABELS.find(([keys]) =>
-    keys.some((k) => t.includes(k)),
-  )?.[1];
-  return {
-    earned,
-    paid,
-    neutral,
-    workSeen,
-    paySeen,
-    found,
-    placed,
-    date,
-    ambiguousDate,
-    work,
-  };
-}
-
 export function parseUtterance(raw: string, ctx: ParseContext): Parsed {
   const t = norm(raw);
   const tk = tokens(t);
@@ -205,10 +131,10 @@ export function parseUtterance(raw: string, ctx: ParseContext): Parsed {
     };
   if (hasAny(t, tk, WORDS.cancel)) return { ...base, intent: "CANCEL" };
   if (hasAny(t, tk, WORDS.repeat)) return { ...base, intent: "REPEAT" };
-  if (unsafeAmount(t))
+  if (unsafeAmount(dateEntities(t, ctx.today).text))
     return { ...base, intent: "CLARIFY", invalidAmount: true };
 
-  const f = extractFields(t, ctx);
+  const f = interpretEntities(t, ctx.today);
   const week = hasAny(t, tk, WORDS.week);
 
   // Negation must never become a payment: "I didn't receive ₹500".

@@ -2,6 +2,8 @@ import express from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { VoiceGuard } from "./voiceGuard.js";
+import { interpretTurn, validateInterpretRequest } from "./interpreter.js";
+import { issueVoiceSession, liveVoiceAvailable } from "./livekit.js";
 
 if (fs.existsSync(".env")) process.loadEnvFile(".env");
 
@@ -92,7 +94,78 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
-app.get("/api/health", (_req, res) => res.json({ sarvam: !!KEY }));
+const modelConfig = {
+  key: process.env.LLM_API_KEY ?? "",
+  model: process.env.LLM_MODEL ?? "",
+  baseUrl:
+    process.env.LLM_BASE_URL ??
+    "https://generativelanguage.googleapis.com/v1beta/openai/",
+};
+app.get("/api/health", (_req, res) =>
+  res.json({
+    sarvam: !!KEY,
+    llm: !!(modelConfig.key && modelConfig.model),
+    livekit: liveVoiceAvailable(),
+  }),
+);
+app.post(
+  "/api/voice-session",
+  express.json({ limit: "1kb" }),
+  async (req, res) => {
+    if (!liveVoiceAvailable())
+      return res
+        .status(403)
+        .json({
+          error: "Live voice is available only in configured local development",
+        });
+    if (
+      req.get("X-Sakshi-Cloud-Consent") !== "on" ||
+      !LANGS.has(req.body?.lang)
+    )
+      return res
+        .status(400)
+        .json({ error: "Voice consent and language required" });
+    if (!reserve(req, res)) return;
+    try {
+      return res.json(await issueVoiceSession(req.body.lang));
+    } catch {
+      return res
+        .status(503)
+        .json({ error: "Could not start voice conversation" });
+    }
+  },
+);
+app.post(
+  "/api/interpret",
+  express.json({ limit: "64kb" }),
+  async (req, res) => {
+    if (!modelConfig.key || !modelConfig.model)
+      return res
+        .status(503)
+        .json({ error: "Understanding service not configured" });
+    if (req.get("X-Sakshi-Cloud-Consent") !== "on")
+      return res
+        .status(403)
+        .json({ error: "Cloud understanding consent required" });
+    let request: ReturnType<typeof validateInterpretRequest>;
+    try {
+      request = validateInterpretRequest(req.body);
+    } catch {
+      return res.status(400).json({ error: "Invalid interpretation request" });
+    }
+    if (!reserve(req, res)) return;
+    try {
+      return res.json(
+        await interpretTurn(request, modelConfig, upstreamSignal(res)),
+      );
+    } catch {
+      if (!res.destroyed)
+        return res
+          .status(502)
+          .json({ error: "Understanding unavailable; continue locally" });
+    }
+  },
+);
 
 app.post(
   "/api/stt",

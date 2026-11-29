@@ -2,6 +2,15 @@ import type { Lang } from "../domain/types";
 
 // Visible controls and recovery messages share the same language as spoken replies.
 const text = {
+  "Start voice conversation": ["వాయిస్ సంభాషణ ప్రారంభించండి", "वॉइस बातचीत शुरू करें"],
+  "End voice conversation": ["వాయిస్ సంభాషణ ముగించండి", "वॉइस बातचीत समाप्त करें"],
+  "Live voice active": ["మైక్ ఆన్‌లో ఉంది. మాట్లాడండి; ఆపడానికి సంభాషణ ముగించండి.", "माइक चालू है। बोलें; रोकने के लिए बातचीत समाप्त करें।"],
+  "Live voice privacy": ["ఈ సంభాషణలో మైక్ LiveKit ద్వారా Sarvam కు వెళ్తుంది. పేర్లు, వేతనాలతో సహా జవాబులు చదవడానికి Sarvam కు వెళ్తాయి. క్లౌడ్ అర్థం చేసుకోవడం అనుమతిస్తే టెక్స్ట్ మోడల్‌కూ వెళ్తుంది. సంభాషణ ముగిస్తే మైక్ ఆగుతుంది.", "इस बातचीत में माइक LiveKit के ज़रिए Sarvam को भेजा जाता है। नाम और मज़दूरी सहित जवाब पढ़ने के लिए Sarvam को जाते हैं। क्लाउड समझ की अनुमति हो तो टेक्स्ट मॉडल को भी जाता है। बातचीत समाप्त करने पर माइक बंद होगा।"],
+  "Live voice failed": ["సంభాషణ కనెక్ట్ కాలేదు. మళ్ళీ ప్రయత్నించండి లేదా టైప్ చేయండి.", "बातचीत कनेक्ट नहीं हुई। फिर कोशिश करें या लिखें।"],
+  "Allow cloud understanding": ["క్లౌడ్‌లో అర్థం చేసుకోవడానికి అనుమతించండి", "क्लाउड में समझने की अनुमति दें"],
+  "Understanding privacy": ["మీ మాటల టెక్స్ట్, యజమానుల పేర్లు, ప్రస్తుత డ్రాఫ్ట్ మోడల్ సేవకు వెళ్తాయి. మొత్తం లెడ్జర్ పంపము. ఆపితే స్థానిక పద్ధతి పనిచేస్తుంది.", "आपका लिखा या बोला टेक्स्ट, मालिकों के नाम और मौजूदा ड्राफ्ट मॉडल सेवा को भेजे जाते हैं। पूरा खाता नहीं भेजा जाता। बंद करने पर स्थानीय समझ काम करती है।"],
+  "Local understanding active": ["స్థానికంగా అర్థం చేసుకుంటోంది", "स्थानीय समझ सक्रिय है"],
+  "Cloud understanding active": ["క్లౌడ్ సహాయంతో అర్థం చేసుకుంటోంది", "क्लाउड की सहायता से समझ सक्रिय है"],
   "Readback permission": [
     "వినడానికి Speak → సెట్టింగ్‌లలో క్లౌడ్ రీడ్‌బ్యాక్ అనుమతించండి. పేర్లు, వేతనాలు వాయిస్ సేవకు వెళ్ళవచ్చు.",
     "सुनने के लिए Speak → सेटिंग में क्लाउड रीडबैक की अनुमति दें। नाम और मज़दूरी वॉइस सेवा को भेजे जा सकते हैं।",
@@ -196,6 +205,10 @@ const text = {
 } as const;
 export type UIKey = keyof typeof text;
 const english: Partial<Record<UIKey, string>> = {
+  "Live voice active": "Microphone is on. Speak naturally; end the conversation to stop capture.",
+  "Live voice privacy": "For this conversation your microphone streams through LiveKit to Sarvam. Replies, including names and wage amounts, are sent to Sarvam for speech. Text also reaches the model only if cloud understanding is enabled. Ending the conversation stops capture.",
+  "Live voice failed": "Could not connect the voice conversation. Retry or type your entry.",
+  "Understanding privacy": "Sends your text, employer names and the current draft to the configured model service. Your full ledger stays on this device. Turn off to use local understanding. Available when a model is configured.",
   "Readback permission":
     "To hear this, enable Allow cloud readback in Speak → Settings. Names and wage amounts may be sent to the voice service.",
   "Cloud readback privacy":
