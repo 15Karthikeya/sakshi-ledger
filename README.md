@@ -41,7 +41,7 @@ Open http://localhost:8787. Build output lives in `dist/` and `dist-server/`. A 
 
 1. **Speak or type.** Tap the microphone or submit a typed command. Sarvam receives a short clip through Express when live voice is configured. Browser speech is available on supported devices in zero-key mode.
 2. **Review.** The deterministic parser extracts the employer, work, amounts and date. Sakshi asks short questions when it needs more information. A combined command previews earnings and payments separately, with the net change.
-3. **Confirm.** Say a confirmation or use **Yes, save** after reviewing the draft. Changes return the conversation to review. A similar transaction triggers a duplicate question before a repeat entry can be saved.
+3. **Confirm.** Say a confirmation or use **Yes, save** after reviewing the draft. Changes return the conversation to review. Any active entry for the same employer, date and kind triggers an explicit add/correct/same question, even if its amount differs. Bare yes cannot choose. Corrections select one existing record and read back old and new amounts before a fresh confirmation. Skipping one duplicate part keeps the other part for review.
 4. **Save.** A single IndexedDB write adds the confirmed rows. Command IDs make retries idempotent. Browsers with Web Locks also serialize duplicate checks across tabs. Corrections add a reversal and replacement, preserving the original.
 5. **Review and share.** Ledger shows each employer's history and balance. Statement shows entries, opening and closing balances, period totals and the worker-maintained-record notice. WhatsApp opens a draft for the selected employer. The PDF action opens the browser print dialog.
 
@@ -65,8 +65,51 @@ The server uses Saaras `saaras:v4` in `codemix` mode, with employer names and al
 - Live Sarvam audio and device latency require a valid key, microphone and speaker. The **Voice timings** panel reports samples collected on the device.
 - Browser speech availability and offline synthesis depend on device voices and the browser. The typed workflow and cached ledger are independent of speech services.
 - Date speech covers today and yesterday. For work and payment on different dates, enter two commands. Use the screen's date controls for statement ranges and ledger filtering.
-- The parser covers the demo phrases, common regional number words and Indian currency formatting. Open-ended language, compound number variants and some code-mixed clauses may need rephrasing or typing. Navigation, core Speak controls and spoken replies follow the selected language. Secondary controls and statement table headings use English.
+- The parser covers the demo phrases, common regional number words and Indian currency formatting. Open-ended language, compound number variants and some code-mixed clauses may need rephrasing or typing. Navigation, core Speak controls and spoken replies follow the selected language. Controls, recovery messages, statement headings and shared statement text follow the selected language. Fluent-speaker review remains important.
 - PDF is browser print-to-PDF. The system fonts and printer settings affect the result. WhatsApp handoff needs connectivity and an explicit send.
 - OTP, authentication, cloud sync, automated backups, reminders, salary automation, the optional LLM resolver and continuous duplex audio are deferred.
 
-See [DEMO.md](DEMO.md) for the demo and manual checks, and [COMMITS.md](COMMITS.md) for the five staged commits.
+## Verification and deployment controls
+
+Run `npm test` and `npm run build`. For production browser regressions:
+
+```sh
+npx playwright install chromium
+npm run test:browser
+```
+
+Browser tests start the compiled app on port 8790 with cloud voice disabled.
+They exercise real IndexedDB, cross-tab Web Locks, language switching, keyboard
+focus, responsive layout, denied recognition, offline reload and statement print
+CSS. Speech events are mocked; they do not measure real speech accuracy or sound.
+Test screenshots and a Telugu print PDF are written under ignored `test-results/`.
+
+STT has a 12-second total client deadline and TTS has an 8-second deadline,
+including response bodies. Both fall back without automatically retrying paid
+provider calls. Playback has a watchdog, and a partly spoken reply is never
+replayed through another provider. Endpointing is conservative energy detection,
+not speaker verification. Only confirmation/add-employer questions use the short
+endpoint; amount/name/date answers allow longer pauses. Old confirmations expire
+and must be reviewed again after two minutes.
+
+`VOICE_IP_PER_MINUTE`, `VOICE_GLOBAL_PER_MINUTE`, `VOICE_DAILY_REQUESTS` and
+`VOICE_CONCURRENCY` bound paid speech attempts. Daily counters reset at UTC
+midnight, are per process, and reset on restart. Set provider-side spending limits
+as well; multiple replicas need a shared external limiter. `TRUST_PROXY` must list
+only actual proxy IPs/subnets controlled by your deployment; leave it empty for
+direct serving. Docker Compose passes all these settings through.
+
+Production builds embed a content-derived version in `sw.js`. New workers wait
+for existing tabs to close; the last complete shell remains available offline.
+Records remain local to the browser and origin. PDFs are human-readable copies,
+not restorable notebook backups. Switching domains does not move records.
+
+See [VERIFICATION.md](VERIFICATION.md) for current evidence and device checks.
+
+
+Voice privacy: spoken readback is off by default across Speak, Ledger and Statement.
+Enable **Allow cloud readback** under **Speak > Settings** to permit replies
+(including employer names and amounts) to be sent to Sarvam or the browser voice
+service. Turning it off interrupts playback and blocks subsequent speech requests.
+Microphone consent is specific to the selected provider. If capture fails, switching
+to browser recognition requires a separate consent dialog; typing stays available.

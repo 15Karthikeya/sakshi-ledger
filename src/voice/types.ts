@@ -1,7 +1,21 @@
 import type { Lang } from "../domain/types";
 
-export interface ListenOptions { lang: Lang; keyterms: string[]; mode: "short" | "long"; signal: AbortSignal; onLevel?: (rms: number) => void }
-export interface ListenResult { text: string; endpointDelayMs?: number; sttMs?: number; aborted?: boolean }
+export interface ListenOptions {
+  lang: Lang;
+  keyterms: string[];
+  mode: "short" | "long";
+  signal: AbortSignal;
+  onLevel?: (rms: number) => void;
+  onReady?: () => void;
+  onTranscribing?: () => void;
+}
+export interface ListenResult {
+  text: string;
+  endpointDelayMs?: number;
+  sttMs?: number;
+  speechEndedAt?: number;
+  aborted?: boolean;
+}
 
 export interface SpeechRecognitionProvider {
   readonly name: string;

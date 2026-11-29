@@ -65,6 +65,8 @@ describe("conversation", () => {
     expect(r.phase).toBe("CLARIFYING");
     expect((await s.ledger.transactions()).length).toBe(1);
     await s.ctl.handle("another payment");
+    expect((await s.ledger.transactions()).length).toBe(1);
+    await s.ctl.handle("yes");
     expect((await s.ledger.transactions()).length).toBe(2);
   });
   it("duplicate answered 'correct previous' reverses the old record atomically", async () => {

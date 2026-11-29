@@ -1,5 +1,76 @@
 # Release audit
 
+## Current improvement branch verification
+
+This section supersedes the inherited release audit below. The implementation
+was compared with the local employment voice app, Voice-Starter main, and the
+supplied masterclass transcript. UI UX Pro Max guided focus handling, touch
+controls, recovery feedback, typography and mobile content priority.
+
+- Unit and storage regressions: 106 passing tests across eight suites.
+- Production build: TypeScript, Vite and compiled Express successful.
+- Browser regressions: thirteen passing in local headless Chromium against the
+  production build, using real IndexedDB and Web Locks.
+- Browser coverage: compound amount entry, unsafe correction, payment, reload,
+  statement consistency, cross-tab refresh and duplicate prevention, isolated
+  practice, Hindi persistence, consent focus/Escape/restoration, 320/360px and
+  landscape layouts, 200% text, offline entry/reload, microphone denial, Telugu
+  printing, and a late spoken yes after leaving Speak.
+- Visual inspection: English Speak/Ledger/Statement, Hindi and Telugu Speak,
+  large-text layout, and Telugu print CSS screenshots were inspected. Phone
+  statements use stacked rows so earned/paid/balance remain visible together.
+- Speech synthesis/recognition events in browser tests are controlled mocks.
+  No real provider credentials or audio were used. No recognition accuracy or
+  measured physical latency reduction is claimed.
+
+PR review regressions additionally cover comma-separated spoken amounts, different-amount
+same-day decisions, selecting a correction from multiple records, partial duplicate
+drafts, ambiguous correction confirmation invalidation, consent-gated readback,
+provider-switch consent, missing-script 404s, rejected HTML asset caching, and atomic
+employer edits versus clearing without Web Locks. Failed asset validation leaves
+the complete cached offline shell unchanged.
+
+Financial protections now include compound-number interpretation, conservative
+rejection of unsupported amount syntax, invalid-correction confirmation blocking,
+two-minute confirmation expiry, valid employer/date/reference checks, safe integer
+aggregate limits, atomic batch writes and serialized clearing on Web Locks browsers.
+Period totals, opening and closing balances come from the same statement object
+for display, readback and sharing. Draft prompts are reconstructed in the selected
+language after a language change or return to Speak.
+
+The voice pipeline has full-response deadlines (12s STT, 8s cloud TTS), no automatic
+paid-call retries, shared fallback/playback ownership, bounded browser synthesis,
+capture cancellation, recorder cleanup/watchdogs and consecutive speech detection.
+The short endpoint is used only for short questions. It is energy-based detection,
+not speaker verification or a tested noisy-environment recognition guarantee.
+
+Diagnostics retain the latest 200 valid timing samples per stage and 200 outcome
+events, including failures/cancellations. `ttsFirstAudio` is synthesis request to
+first playback; `endToEnd` is transcript-processing start to first playback.
+`speechEndToAudio` starts at the last detected above-threshold audio sample and
+includes endpointing, STT, interpretation and playback startup. It is a device-side
+estimate, not a microphone-to-ear laboratory measurement. Browser recognition
+cannot supply that speech-end marker and does not create a fabricated sample.
+
+Remaining validation: real Sarvam Telugu/Hindi/code-switching audio, soft/noisy
+speech, long pauses, real Bluetooth/incoming-call behavior, physical Android/iOS
+microphone and autoplay policies, printer pagination, manual screen-reader checks,
+and independent worker usability sessions. These need actual devices, credentials,
+consented audio and people. Fluent speakers should review translated wording.
+
+Records remain device/browser/origin-local. The UI explains this and recommends
+saving important statements. PDF export is not a restorable backup. No cloud sync,
+authentication or new product screens were added. Cross-tab semantic serialization
+uses Web Locks; older browsers without that API retain atomic/idempotent batches
+but do not gain a new cross-tab locking implementation. Voice request budgets are
+per process; enforce provider account limits and shared limits for multi-instance
+hosting. Changes are local on the improvement branch and have not been pushed.
+
+## Inherited audit (historical evidence)
+
+The following sections predate this improvement pass. Their external competition,
+repository and deployment observations were not rechecked in this session.
+
 ## Verdict
 
 Sakshi fits the public India Runs on Voice theme. It gives a worker a reason to use voice from the first screen and turns a mixed-language wage conversation into a usable record. The strongest demo is the combined work and payment command, a spoken correction, and a statement showing the revised balance. The public event page says round-specific criteria are provided with each round. Placement depends on those criteria and the quality of the live demo. [India Runs on Voice](https://hackos.scaler.com/wispr/)
