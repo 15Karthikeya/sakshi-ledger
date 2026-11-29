@@ -122,7 +122,7 @@ def test_actual_user_turn_reaches_native_model_without_local_consumption():
         session = SimpleNamespace(say=Mock())
         result = await prepare_turn(bridge, session, "haan save kar do", "turn-1")
         assert result["consumed"] is False
-        bridge.begin_turn.assert_awaited_once_with("haan save kar do", "turn-1", None)
+        bridge.begin_turn.assert_awaited_once_with("haan save kar do", "turn-1", None, False)
         session.say.assert_not_called()
 
     asyncio.run(check())

@@ -25,6 +25,8 @@ class NotebookBridge:
         self.lock = asyncio.Lock()
         self.last_activity = time.monotonic()
         self.accepted = {}
+        self.pending_response = None
+        self.response_tasks = set()
 
     async def call(self, action, **fields):
         if self.closed:
@@ -62,13 +64,16 @@ class NotebookBridge:
                 "Check the notebook on screen. No successful save is assumed.",
             ) from None
 
-    async def begin_turn(self, text, turn_id=None, created_at=None):
+    async def begin_turn(self, text, turn_id=None, created_at=None, resume=False):
         if not isinstance(text, str) or not text.strip() or len(text) > 1000:
             raise ValueError("Invalid user input")
         self.turn_id = turn_id or str(uuid4())
         self.last_activity = time.monotonic()
-        return await self.call("turn", turnId=self.turn_id, text=text,
-                               createdAt=(created_at or time.time()) * 1000)
+        result = await self.call("turn", turnId=self.turn_id, text=text,
+                                 createdAt=(created_at or time.time()) * 1000, resume=resume)
+        if result.get("generate", True):
+            self.pending_response = self.turn_id
+        return result
 
     async def context(self, **options):
         return await self.call("context", **options)
@@ -111,31 +116,72 @@ def turn_context(chat_ctx, result):
     ))
 
 
-async def prepare_turn(bridge, session, text, turn_id=None, created_at=None):
-    return await bridge.begin_turn(text, turn_id, created_at)
+async def prepare_turn(bridge, session, text, turn_id=None, created_at=None, resume=False):
+    return await bridge.begin_turn(text, turn_id, created_at, resume)
 
 
 async def restore_history(agent, bridge):
     chat = agent.chat_ctx.copy()
     offset = 0
-    restored = []
     for _ in range(40):
         page = await bridge.call("history", offset=offset)
         for item in page.get("messages", []):
-            restored.append(item)
             chat.add_message(role=item["role"], content=item["text"],
                              id=item["id"], interrupted=item.get("interrupted", False))
-            if item["role"] == "user":
-                bridge.accepted[item["id"]] = item["text"]
         next_offset = page.get("nextOffset")
         if next_offset is None or next_offset <= offset:
             break
         offset = next_offset
-    if restored and restored[-1]["role"] == "user":
-        # Admitted input with no response can be retried after recovery. It keeps
-        # its ID and cannot inherit an expired review from the disconnected room.
-        bridge.accepted.pop(restored[-1]["id"], None)
     await agent.update_chat_ctx(chat)
+
+
+def install_response_receipts(ctx, session, bridge):
+    @session.on("speech_created")
+    def created(event):
+        handle = event.speech_handle
+        # Capture provenance synchronously at native handle creation, never when
+        # a delayed completion/checkpoint callback happens to arrive.
+        turn_id = bridge.pending_response if event.source == "generate_reply" else None
+        if turn_id:
+            bridge.pending_response = None
+        sink = session.output.transcription
+        while sink is not None:
+            stamp = getattr(sink, "set_attributes", None)
+            if callable(stamp):
+                stamp({"sakshi.turnId": turn_id or "", "sakshi.responseId": handle.id})
+                break
+            sink = sink.next_in_chain
+        if not turn_id:
+            return
+
+        async def checkpoint():
+            try:
+                await bridge.call("response_started", turnId=turn_id, responseId=handle.id)
+                await handle
+                items = []
+                for item in handle.chat_items:
+                    if item.type != "message" or item.role != "assistant" or not item.text_content:
+                        continue
+                    candidate = {"id": item.id, "text": item.text_content[:2000]}
+                    if len(items) >= 16 or len(json.dumps(items + [candidate], ensure_ascii=False).encode()) > 11000:
+                        break
+                    items.append(candidate)
+                status = "failed" if handle.exception() else "interrupted" if handle.interrupted else "completed"
+                await bridge.call("response_completed", turnId=turn_id, responseId=handle.id,
+                                  status=status, items=items)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.getLogger("sakshi.voice").warning("Native response checkpoint unavailable")
+        task = asyncio.create_task(checkpoint())
+        bridge.response_tasks.add(task)
+        task.add_done_callback(bridge.response_tasks.discard)
+
+    async def cleanup():
+        for task in bridge.response_tasks:
+            task.cancel()
+        await asyncio.gather(*bridge.response_tasks, return_exceptions=True)
+    ctx.add_shutdown_callback(cleanup)
 
 
 def install_notebook_rpc(ctx, session, agent, bridge):
@@ -151,7 +197,9 @@ def install_notebook_rpc(ctx, session, agent, bridge):
         try:
             value = json.loads(data.payload)
             if (
-                set(value) != {"text", "id"}
+                not {"text", "id"}.issubset(value)
+                or set(value) - {"text", "id", "resume"}
+                or not isinstance(value.get("resume", False), bool)
                 or not isinstance(value["id"], str)
                 or not 0 < len(value["id"]) <= 100
                 or not isinstance(value["text"], str)
@@ -163,12 +211,14 @@ def install_notebook_rpc(ctx, session, agent, bridge):
         # The client keeps a stable input ID across a lost RPC acknowledgement.
         async with bridge.lock:
             previous = bridge.accepted.get(value["id"])
-            if previous is not None:
+            if previous is not None and not value.get("resume", False):
                 if previous != value["text"]:
                     raise rtc.RpcError(2002, "Conflicting input ID")
                 return json.dumps({"accepted": True})
             await session.interrupt(force=True)
-            result = await prepare_turn(bridge, session, value["text"], value["id"])
+            result = await prepare_turn(bridge, session, value["text"], value["id"], resume=value.get("resume", False))
+            if result.get("generate") is False:
+                return json.dumps({"accepted": True})
             chat = agent.chat_ctx.copy()
             chat.items = [item for item in chat.items if item.id != value["id"]]
             turn_context(chat, result)

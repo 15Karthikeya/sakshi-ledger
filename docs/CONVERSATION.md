@@ -1,7 +1,8 @@
 # Sakshi conversation boundaries
 
-Implementation on `redesign/stitch-frontend`. This is source documentation;
-runtime correctness, multilingual quality and latency have **not** been verified.
+Implementation on `redesign/stitch-frontend`. Production compilation and focused
+local regressions pass. Live voice quality, browser behavior and latency have
+**not** been verified.
 
 ## Flow
 
@@ -46,7 +47,33 @@ restart or loop creating replacement workers. Failed sends retain their text and
 stable input ID. Already admitted IDs are acknowledged without duplicate work;
 an unanswered final user input can be resumed after recovery.
 
-## Memory
+## Request and response receipts
+
+The device tracks submitted, accepted, processing, awaiting clarification,
+awaiting authorization, completed, interrupted, failed and uncertain requests.
+Admission never means completion. A cleared composer does not discard an unanswered
+request: an explicit continuation uses the same input ID and first reconciles
+authorized command IDs against the ledger. Repeated admission does not generate
+another reply. There is no automatic financial retry or silent offline reinterpretation.
+
+The worker captures the originating turn synchronously when the native
+`speech_created` event provides a `SpeechHandle`. It stamps the native transcription
+stream with that turn and handle ID, and checkpoints the handle's final assistant
+items and interruption status. Caption segments update one response in place;
+the final checkpoint takes precedence over delayed fragments. Untagged readback
+cannot enter conversational history. Memory ordering uses input order and native
+response parts, rather than wall-clock timestamps or callback arrival order.
+
+Review preparation is separate from presentation. Save becomes available only
+after all displayed financial fact blocks have intersected the visible conversation
+viewport, or the native response containing the complete localized review finishes.
+An interrupted or partial readout alone cannot authorize a review. These signals
+establish presentation, not proof of human attention or semantic approval.
+The same authoritative review projection governs the model and the Save control.
+`reviewWhenReady` combines preparation/revision and review into one typed tool call;
+no additional classification or summarization model was introduced.
+
+## Bounded memory
 
 The browser's logical notebook session keeps the most recent twenty user turns and
 their assistant responses, bounded to 160 messages and 2,000 characters per memory
@@ -137,14 +164,23 @@ older acknowledgement. Microphone controls represent capture separately from
 connected, ready, thinking, speaking, interrupted, reconnecting and unavailable.
 Text-only connectivity never claims to be listening.
 
-## Deferred verification
+## Verification and remaining limits
 
-No tests, builds, linting, type checking, browser automation, startup runs or live
-provider calls were executed for this phase. Existing tests were retained; old
-confirmation/turn contract assertions were updated and new state regression cases
-were added. Their presence does not establish that they pass.
+The authorized reliability phase passed `npm run build`, 124 focused TypeScript
+tests across eight files, and 16 Python tests in `test_sakshi.py` and
+`test_response_receipts.py`. Existing tests were retained. Review fixtures now
+explicitly simulate presentation rather than equating generation with consent.
+Python ran outside the sandbox because Windows asyncio's local socket-pair creation
+blocked inside it. No real provider inference was involved. Vite reports a voice
+chunk larger than 500 kB; this is a warning, not a build failure.
 
-The later authorized verification phase must cover:
+Coverage includes review expiry/supersession/presentation, stable draft revisions,
+lost acknowledgements, uncertain persisted writes, duplicate admission, late response
+provenance, native interruption receipts, capture permission races, output-only
+transport upgrades, append-only financial operations and offline conversation rules.
+The DOM scroll anchor and visual presentation observer still require browser testing.
+
+Further verification must cover:
 
 - Existing domain, storage, offline, statement/PDF, localization and practice suites.
 - Gateway/state tests for revisions, full-sentence corrections, stale approval,

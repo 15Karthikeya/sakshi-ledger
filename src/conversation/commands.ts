@@ -26,6 +26,7 @@ export interface Command {
   offset?: number;
   limit?: number;
   newTask?: boolean;
+  reviewWhenReady?: boolean;
   employerId?: string;
   employerName?: string;
   earned?: string;
@@ -43,7 +44,7 @@ export interface Command {
 }
 const properties = {
   draftId: {}, revision: {}, reviewId: {}, evidence: {}, decision: {},
-  recordId: {}, clear: {}, duplicateDecision: {}, offset: {}, limit: {}, newTask: {},
+  recordId: {}, clear: {}, duplicateDecision: {}, offset: {}, limit: {}, newTask: {}, reviewWhenReady: {},
   metric: {
     type: "string",
     enum: ["balance", "received", "earned"],
@@ -145,8 +146,9 @@ export function validateCommand(value: unknown): Command {
         new Set(item).size !== item.length
       )
         throw new Error("Invalid employers");
-    } else if (key === "week" || key === "newTask") {
+    } else if (key === "week" || key === "newTask" || key === "reviewWhenReady") {
       if (typeof item !== "boolean") throw new Error("Invalid week");
+      if (key === "reviewWhenReady" && !["prepare_entry", "revise_entry", "reverse_entry"].includes(command.operation as string)) throw new Error("Invalid review option");
     } else if (
       typeof item !== "string" ||
       !item.trim() ||

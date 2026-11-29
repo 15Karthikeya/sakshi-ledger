@@ -26,7 +26,7 @@ import {
 
 export interface EngineCallbacks {
   notebook: (value: unknown) => Promise<unknown>;
-  message: (id: string, role: "user" | "assistant", text: string) => void;
+  message: (id: string, role: "user" | "assistant", text: string, provenance?: { turnId: string; responseId: string; interrupted?: boolean; final?: boolean }) => void;
   state: (state: VoiceState) => void;
   ended: () => void;
   userStarted?: () => void;
@@ -62,6 +62,13 @@ export class VoiceSession {
   private revision = new Map<string, number>();
   private responseGeneration = 0;
   private lastTurn?: string;
+  private captureAllowed = true;
+  private responseByTurn = new Map<string, string>();
+  private responses = new Map<string, { turnId: string; segments: Map<string, string>; terminal: boolean }>();
+  allowCapture(allowed: boolean) {
+    this.captureAllowed = allowed;
+    if (!allowed) void this.setMicrophone(false).catch(() => undefined);
+  }
   private controller = new AbortController();
   constructor(private callbacks: EngineCallbacks) {}
   private current(agent?: RemoteParticipant) {
@@ -122,6 +129,26 @@ export class VoiceSession {
           this.responseGeneration++;
         }
         const result = JSON.stringify(await this.callbacks.notebook(value));
+        if (this.closed) throw new RpcError(2002, "Conversation ended");
+        if (value.action === "response_started") {
+          this.responseByTurn.set(value.turnId, value.responseId);
+          this.responses.set(value.responseId, { turnId: value.turnId, segments: new Map(), terminal: false });
+          if (this.responses.size > 64) {
+            const oldest = this.responses.keys().next().value!;
+            const origin = this.responses.get(oldest)!.turnId;
+            if (this.responseByTurn.get(origin) === oldest) this.responseByTurn.delete(origin);
+            this.responses.delete(oldest);
+          }
+        }
+        if (value.action === "response_completed") {
+          const response = this.responses.get(value.responseId);
+          if (response && response.turnId === value.turnId) {
+            response.terminal = true;
+            const text = value.items.map((item: { text: string }) => item.text).join("\n");
+            if (!this.closed && text && value.turnId === this.lastTurn && this.responseByTurn.get(value.turnId) === value.responseId)
+              this.callbacks.message(`reply:${value.responseId}`, "assistant", text, { turnId: value.turnId, responseId: value.responseId, interrupted: value.status !== "completed", final: true });
+          }
+        }
         if (this.closed || new TextEncoder().encode(result).byteLength > 15000)
           throw new RpcError(2002, "Notebook response unavailable");
         return result;
@@ -132,12 +159,22 @@ export class VoiceSession {
           const participant = room.remoteParticipants.get(info.identity);
           if (!this.current(participant)) return;
           const generation = this.responseGeneration;
+          const turnId = reader.info.attributes?.["sakshi.turnId"];
+          const responseId = reader.info.attributes?.["sakshi.responseId"];
+          if (!turnId || !responseId) return; // Untagged/readback captions cannot become conversation history.
+          const deadline = Date.now() + 1000;
+          while (!this.responses.has(responseId) && !this.closed && Date.now() < deadline)
+            await new Promise(resolve => setTimeout(resolve, 20));
+          const response = this.responses.get(responseId);
+          if (!response || response.turnId !== turnId) return;
           let text = "";
           for await (const chunk of reader) {
             text += chunk;
             if (text.length > 8000) return;
-            if (this.current(participant) && generation === this.responseGeneration && text.trim())
-              this.callbacks.message(reader.info.id, "assistant", text);
+            if (!response.terminal && this.responseByTurn.get(turnId) === responseId && this.current(participant) && generation === this.responseGeneration && turnId === this.lastTurn && text.trim()) {
+              response.segments.set(reader.info.id, text);
+              this.callbacks.message(`reply:${responseId}`, "assistant", [...response.segments.values()].join("\n"), { turnId, responseId });
+            }
           }
         },
       );
@@ -272,16 +309,18 @@ export class VoiceSession {
     if (this.closed) throw new Error("Voice session ended");
     return result;
   }
-  async sendText(text: string, id = crypto.randomUUID()) {
-    if (!text.trim() || text.length > 1000) throw new Error("Invalid input");
+  async sendText(text: string, id: string = crypto.randomUUID(), resume = false) {
+    if (!text.trim() || text.length > 1000 || !id || id.length > 100) throw new Error("Invalid input");
+    if (resume) this.responseGeneration++;
     const result = JSON.parse(
-      await this.rpc("voice.text", JSON.stringify({ text, id })),
+      await this.rpc("voice.text", JSON.stringify({ text, id, ...(resume ? { resume: true } : {}) })),
     );
     if (!result.accepted) throw new Error("Text was not accepted");
   }
   async setMicrophone(enabled: boolean): Promise<void> {
     if (this.micChanging) { await this.micChanging; return this.setMicrophone(enabled); }
     if (this.closed || !this.room || (enabled && !this.publishAllowed)) throw new Error("Reconnect to enable speech input");
+    if (enabled && !this.captureAllowed) throw new Error("Microphone is disabled outside Speak");
     if (enabled === this.micEnabled) return;
     if (enabled && !this.lease) {
       this.lease = microphoneLease.acquire() ?? undefined;
@@ -291,8 +330,8 @@ export class VoiceSession {
     this.micChanging = (async () => {
       try {
         await room.localParticipant.setMicrophoneEnabled(enabled);
-        this.micEnabled = enabled && !this.closed;
-        if (this.closed) await room.localParticipant.setMicrophoneEnabled(false);
+        this.micEnabled = enabled && !this.closed && this.captureAllowed;
+        if (enabled && !this.micEnabled) await room.localParticipant.setMicrophoneEnabled(false);
         this.callbacks.microphone?.(this.micEnabled);
         if (!this.micEnabled && ["listening", "idle"].includes(this.agent?.attributes["lk.agent.state"] ?? "idle")) this.callbacks.state("idle");
       } finally {
@@ -369,6 +408,8 @@ export class VoiceSession {
       el.remove();
     });
     this.audio.clear();
+    this.responses.clear();
+    this.responseByTurn.clear();
     if (this.lease && !this.starting && !this.micChanging) microphoneLease.release(this.lease);
     this.callbacks.ended();
   }

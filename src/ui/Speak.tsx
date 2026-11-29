@@ -11,12 +11,15 @@ import {
 } from "lucide-react";
 import {
   useEffect,
+  useLayoutEffect,
+  useSyncExternalStore,
   useMemo,
   useRef,
   useState,
   type Dispatch,
   type SetStateAction,
 } from "react";
+import { useConversationScroll } from "./useConversationScroll";
 import type { DraftView, Reply } from "../conversation/controller";
 import { summarize } from "../domain/ledger";
 import { formatINR } from "../domain/money";
@@ -36,12 +39,16 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
+  turnId?: string;
+  order?: number;
+  interrupted?: boolean;
 }
 interface Props extends Shared {
   openTransaction: (id: string) => void;
   messages: ChatMessage[];
   setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
   settings: boolean;
+  active: boolean;
   mode: Mode;
   setMode: (m: Mode) => void;
   setTab: (t: Tab) => void;
@@ -62,7 +69,12 @@ export default function Speak(p: Props) {
   const chatRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [following, setFollowing] = useState(true);
-  const [reply, setReply] = useState<Reply | null>(null);
+  const [localReply, setReply] = useState<Reply | null>(null);
+  const notebook = session.controller.online;
+  const notebookOwner = useRef(notebook);
+  notebookOwner.current = notebook;
+  useSyncExternalStore(notebook.subscribe, notebook.snapshot);
+  const [onlineUsed, setOnlineUsed] = useState(false);
   // Manual disclosure belongs to the user across subsequent voice/text turns.
   const manuallyClosed = useRef(false);
   const openNewTurn = () => {
@@ -71,10 +83,7 @@ export default function Speak(p: Props) {
   const [stage, setStage] = useState<CaptureStage>("idle");
   const [speaking, setSpeaking] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (following && chatRef.current)
-      chatRef.current.scrollTop = chatRef.current.scrollHeight;
-  }, [p.messages, reply, busy, p.settings, following, expanded]);
+  const onConversationScroll = useConversationScroll(chatRef, following, setFollowing);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState("");
   const [consent, setConsent] = useState<number | null>(null);
@@ -92,6 +101,12 @@ export default function Speak(p: Props) {
   const [engineState, setEngineState] = useState<import("../voice/starter/state").VoiceState>("idle");
   const [sending, setSending] = useState(false);
   const [offlineMode, setOfflineMode] = useState(false);
+  const reply = onlineUsed && !offlineMode ? notebook.currentReply() ?? null : localReply;
+  const recovery = notebook.recovery();
+  const recoveryVisible = onlineUsed && !offlineMode && recovery && (!live || ["interrupted", "failed", "uncertain"].includes(recovery.status));
+  const activeScreen = useRef(p.active && !p.settings);
+  activeScreen.current = p.active && !p.settings;
+  const reviewCard = useRef<HTMLDivElement>(null);
   const pendingText = useRef<{ id: string; text: string }>();
   const liveStart = useRef<Promise<void> | null>(null);
   const [liveConsent, setLiveConsent] = useState(false);
@@ -104,6 +119,28 @@ export default function Speak(p: Props) {
   const capture = useRef<AbortController | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
+  useLayoutEffect(() => {
+    liveSession.current?.allowCapture(p.active && !p.settings && !document.hidden);
+    if (!p.active || p.settings) cancelCapture();
+  }, [p.active, p.settings]);
+  useEffect(() => {
+    if (!p.active || p.settings || !expanded || !reply?.review || reply.review.status !== "prepared") return;
+    const card = reviewCard.current;
+    if (!card || typeof IntersectionObserver === "undefined") return;
+    const facts = [...card.querySelectorAll<HTMLElement>("[data-review-fact]")];
+    const seen = new Set<Element>();
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => { if (entry.isIntersecting && entry.intersectionRatio >= 0.99) seen.add(entry.target); });
+      if (facts.length && facts.every(fact => seen.has(fact))) notebook.presentReview(reply.review!.id);
+    }, { root: chatRef.current, threshold: 1 });
+    facts.forEach(fact => observer.observe(fact)); return () => observer.disconnect();
+  }, [p.active, p.settings, expanded, reply?.review?.id, reply?.review?.status, notebook]);
+  useEffect(() => {
+    const expiresAt = reply?.review?.expiresAt;
+    if (!expiresAt || !["prepared", "awaiting_authorization"].includes(reply?.review?.status ?? "")) return;
+    const timer = setTimeout(() => notebook.expireReviews(), Math.max(0, expiresAt - Date.now()) + 5);
+    return () => clearTimeout(timer);
+  }, [reply?.review?.expiresAt, reply?.review?.status, notebook]);
   function stopLive() {
     gateway.current?.close();
     gateway.current = null;
@@ -155,14 +192,14 @@ export default function Speak(p: Props) {
     // Practice and real notebooks must not share a pending submission.
     pendingText.current = undefined;
     setTyped("");
-    setOfflineMode(false);
+    setOfflineMode(false); setOnlineUsed(false);
   }, [session]);
   useEffect(() => {
     const pause = () => {
       if (document.hidden) {
         cancelCapture();
         interpretation.current?.abort();
-        void liveSession.current?.setMicrophone(false).catch(() => undefined);
+        liveSession.current?.allowCapture(false);
         stopSpeech();
       }
     };
@@ -208,12 +245,15 @@ export default function Speak(p: Props) {
     endedAt?: number,
     remote?: AbortSignal,
     fromCapture = false,
+    resumeId?: string,
   ): Promise<boolean> {
     const onlineRequested = !offlineMode && (cloudUnderstandingAllowed() || !!liveSession.current);
     if (onlineRequested) {
       openNewTurn();
       setError("");
-      const pending = pendingText.current?.text === text ? pendingText.current : { id: crypto.randomUUID(), text };
+      setOnlineUsed(true);
+      const pending = resumeId ? { id: resumeId, text } : pendingText.current?.text === text ? pendingText.current : { id: crypto.randomUUID(), text };
+      notebook.submit(pending.id, text);
       pendingText.current = pending;
       setSending(true);
       try {
@@ -224,15 +264,17 @@ export default function Speak(p: Props) {
         const voice = liveSession.current;
         if (!voice) throw new Error("Conversation unavailable");
         stopSpeech();
-        await voice.sendText(text, pending.id);
+        await voice.sendText(text, pending.id, !!resumeId);
+        if (notebookOwner.current !== notebook) return false;
         if (pendingText.current === pending) pendingText.current = undefined;
         return true;
       } catch {
+        notebook.failedSend(pending.id);
         setError(t(!p.textReady && !liveSession.current
           ? p.readinessReason === "setup_required" ? "Assistance setup needed" : "Assistance not ready"
           : "Conversation send failed"));
         return false;
-      } finally { setSending(false); }
+      } finally { if (notebookOwner.current === notebook) setSending(false); }
     }
     if (processing.current) return false;
     if (document.hidden) return false;
@@ -481,17 +523,19 @@ export default function Speak(p: Props) {
     }
   }
 
-  function startLive(textOnly = false): Promise<void> {
-    if (liveStart.current) return liveStart.current;
-    const task = connectLive(textOnly);
+  async function startLive(textOnly = false, audioRequested = p.audioReady && (!textOnly || cloudReadbackAllowed())): Promise<void> {
+    // Serialize upgrades, but re-evaluate the requested capabilities afterwards.
+    if (liveStart.current) await liveStart.current;
+    const task = connectLive(textOnly, audioRequested);
     liveStart.current = task;
     void task.finally(() => { if (liveStart.current === task) liveStart.current = null; }).catch(() => undefined);
     return task;
   }
-  async function connectLive(textOnly: boolean) {
+  async function connectLive(textOnly: boolean, audioRequested: boolean) {
     if (liveSession.current) {
-      if (textOnly) return;
-      if (liveSession.current.supportsMicrophone) {
+      const needsOutputUpgrade = audioRequested && !liveSession.current.supportsAudioOutput;
+      if (textOnly && !needsOutputUpgrade) return;
+      if (!textOnly && !needsOutputUpgrade && liveSession.current.supportsMicrophone) {
         await liveSession.current.setMicrophone(true);
         return;
       }
@@ -504,7 +548,6 @@ export default function Speak(p: Props) {
     liveRequest.current = request;
     setLiveConsent(false);
     setLiveReady(false);
-    p.setTab("speak");
     cancelCapture();
     stopSpeech();
     setError("");
@@ -516,15 +559,19 @@ export default function Speak(p: Props) {
         if (liveRequest.current === request) stopLive();
         return;
       }
-      const append = (id: string, role: "user" | "assistant", text: string) => {
+      const append = (id: string, role: "user" | "assistant", text: string, provenance?: { turnId: string; interrupted?: boolean }) => {
         if (request.signal.aborted) return;
-        p.setMessages((rows) => {
-          const index = rows.findIndex(row => row.id === id);
-          if (index < 0) return [...rows, { id, role, text }].slice(-60);
-          const next = [...rows]; next[index] = { id, role, text }; return next;
+        const turnId = provenance?.turnId ?? (role === "user" ? id : undefined);
+        const order = notebook.turns().find(turn => turn.id === turnId)?.order;
+        const message: ChatMessage = { id: role === "assistant" && turnId ? `reply:${turnId}` : id,
+          role, text, turnId, order: order === undefined ? undefined : order * 2 + (role === "assistant" ? 1 : 0), interrupted: provenance?.interrupted };
+        p.setMessages(rows => {
+          const index = rows.findIndex(row => row.id === message.id);
+          const next = [...rows]; if (index < 0) next.push(message); else next[index] = message;
+          return next.sort((a, b) => (a.order ?? -1) - (b.order ?? -1)).slice(-60);
         });
       };
-      const notebook = new NotebookGateway(
+      const linkedNotebook = new NotebookGateway(
         session.controller,
         async (result) => {
           await p.refresh();
@@ -540,9 +587,9 @@ export default function Speak(p: Props) {
         },
         (id, text) => append(id, "user", text),
       );
-      gateway.current = notebook;
+      gateway.current = linkedNotebook;
       const voice = new VoiceSession({
-        notebook: (value) => notebook.handle(value),
+        notebook: (value) => linkedNotebook.handle(value),
         message: append,
         state: (state) => {
           if (request.signal.aborted) return;
@@ -555,7 +602,7 @@ export default function Speak(p: Props) {
           if (!request.signal.aborted) openNewTurn();
         },
         ended: () => {
-          notebook.close();
+          linkedNotebook.close();
           if (liveRequest.current === request) {
             setLive(false);
             setLiveReady(false);
@@ -571,9 +618,11 @@ export default function Speak(p: Props) {
         },
       });
       liveSession.current = voice;
-      await voice.start(lang, textOnly, p.audioReady && (!textOnly || cloudReadbackAllowed()));
+      setOnlineUsed(true);
+      voice.allowCapture(activeScreen.current && !document.hidden);
+      await voice.start(lang, textOnly, audioRequested);
       if (request.signal.aborted) voice.close();
-      else setLiveReady(true);
+      else { voice.allowCapture(activeScreen.current && !document.hidden); setLiveReady(true); }
     } catch {
       const canceled = request.signal.aborted;
       if (liveRequest.current === request) stopLive();
@@ -677,6 +726,7 @@ export default function Speak(p: Props) {
     if (accepted) setTyped(current => current.trim() === text ? "" : current);
   }
   async function draftAction(save: boolean) {
+    if (!onlineUsed || offlineMode) { await process(save ? "yes" : "cancel"); return; }
     const draft = reply?.draft;
     if (!draft?.id) { await process(save ? "yes" : "cancel"); return; }
     // Explicit UI authorization has the same revision/ledger checks as spoken approval.
@@ -687,7 +737,10 @@ export default function Speak(p: Props) {
       const result = save ? await session.controller.online.confirmFromUI(draft.id, draft.version)
         : await session.controller.online.cancelFromUI(draft.id, draft.version);
       setReply(result); await p.refresh();
-      if (result.say) p.setMessages(rows => [...rows, { id: crypto.randomUUID(), role: "assistant", text: result.say }].slice(-60));
+      if (result.say) {
+        const message: ChatMessage = { id: crypto.randomUUID(), role: "assistant", text: result.say };
+        p.setMessages(rows => [...rows, message].slice(-60));
+      }
     } catch { setError(t("Review again")); await p.refresh(); }
   }
 
@@ -808,12 +861,7 @@ export default function Speak(p: Props) {
               aria-label={t("Your conversation")}
               aria-live="polite"
               aria-relevant="additions"
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                setFollowing(
-                  el.scrollHeight - el.scrollTop - el.clientHeight < 70,
-                );
-              }}
+              onScroll={onConversationScroll}
             >
               {!p.messages.length && (
                 <div className="conversation-welcome">
@@ -826,7 +874,8 @@ export default function Speak(p: Props) {
                 </div>
               )}
               {p.messages.map((message) => (
-                <div key={message.id} className={`chat-line ${message.role}`}>
+                <div key={message.id} data-message-id={message.id} className={`chat-line ${message.role}`}>
+                  {message.interrupted && <small>{t("Interrupted")}</small>}
                   <span className="chat-author">
                     {message.role === "user" ? t("You") : "Sakshi"}
                   </span>
@@ -854,33 +903,42 @@ export default function Speak(p: Props) {
                 </div>
               )}
               {d && (
-                <div className="review-card">
+                <div ref={reviewCard} data-message-id={`draft:${d.id ?? "offline"}`} className="review-card">
                   <div className="review-heading">
-                    <strong>{t("Review entry")}</strong>
-                    <StatusBadge tone={d.status === "saved" ? "received" : "pending"}>{t(d.status === "saved" ? "Saved" : d.status === "cancelled" ? "Cancelled" : "Not saved")}</StatusBadge>
+                    <strong>{t(d.operation === "reversal" ? "Reversal" : d.operation === "correction" ? "Correction" : "Review entry")}</strong>
+                    <StatusBadge tone={d.status === "saved" ? "received" : "pending"}>{t(d.status === "saved" ? "Saved" : d.status === "cancelled" ? "Cancelled" : d.status === "saving" ? "Saving entry" : d.status === "uncertain" ? "Outcome uncertain" : reply?.review?.canSave ? "Awaiting authorization" : d.status === "incomplete" ? "Incomplete entry" : "Review required")}</StatusBadge>
                   </div>
-                  <h2 className="text-xl font-bold">
+                  <h2 data-review-fact="employer" className="text-xl font-bold">
                     {d.employerName ?? t("Employer")}
                   </h2>
+                  {d.original && <div className="original-entry" data-review-fact="original">
+                    <p>{t("Original transaction")}: {t(d.original.type === "PAYMENT_RECEIVED" ? "Received" : "Earned")}</p>
+                    <p>{d.original.employerName} · {d.original.date} · <b>{formatINR(d.original.amountPaise)}</b></p>
+                    <small>{d.original.id}</small>
+                  </div>}
                   {d.earnedPaise !== undefined && (
-                    <p>
+                    <p data-review-fact="earned">
                       {t("Earned")}: <b>{formatINR(d.earnedPaise)}</b>{" "}
                       {d.work ? workLabel(lang, d.work) : ""}
                     </p>
                   )}
                   {d.paidPaise !== undefined && (
-                    <p>
+                    <p data-review-fact="received">
                       {t("Received")}: <b>{formatINR(d.paidPaise)}</b>
                     </p>
                   )}
-                  <p>
+                  <p data-review-fact="date">
                     {t("Date")}: {d.date}
                   </p>
                   <p className="review-hint">{t("Change hint")}</p>
                   <div className="mt-4 grid grid-cols-2 gap-3">
-                    {reply?.phase === "CONFIRMING" && (
+                    {onlineUsed && !offlineMode && d.id && (d.status === "incomplete" || reply?.review?.status === "expired") && !reply?.missing?.length && (
+                      <button type="button" className="primary-button" disabled={inputDisabled}
+                        onClick={() => void notebook.reviewFromUI(d.id!, d.version).catch(() => setError(t("Review again")))}>{t("Review entry")}</button>
+                    )}
+                    {(onlineUsed && !offlineMode ? reply?.review?.canSave : reply?.phase === "CONFIRMING") && (
                       <button
-                        disabled={inputDisabled || d.status === "saved" || d.status === "cancelled"}
+                        disabled={inputDisabled || d.status === "saved" || d.status === "cancelled" || d.status === "saving" || d.status === "uncertain"}
                         onClick={() => void draftAction(true)}
                         className="primary-button"
                       >
@@ -888,7 +946,7 @@ export default function Speak(p: Props) {
                       </button>
                     )}
                     <button
-                      disabled={inputDisabled || d.status === "saved" || d.status === "cancelled"}
+                      disabled={inputDisabled || d.status === "saved" || d.status === "cancelled" || d.status === "saving" || d.status === "uncertain"}
                       onClick={() => void draftAction(false)}
                       className="secondary-button"
                     >
@@ -906,6 +964,12 @@ export default function Speak(p: Props) {
                 {t("New messages")} ↓
               </button>
             )}
+            {recoveryVisible && <div className="request-recovery" role="status">
+              <p>{t(recovery.status === "uncertain" ? "Outcome uncertain" : "Unfinished request")}</p>
+              <p>{recovery.text}</p>
+              <button type="button" className="text-link" disabled={sending}
+                onClick={() => void process(recovery.text, undefined, undefined, false, recovery.id)}>{t("Continue request")}</button>
+            </div>}
             {error && (
               <p role="alert" className="error-note">
                 {error}
@@ -921,7 +985,7 @@ export default function Speak(p: Props) {
             )}
             <div className="conversation-controls">
               <span className="live-status" role="status">{live ? t(engineState === "reconnecting" ? "Reconnecting" : engineState === "interrupted" ? "Interrupted" : "Conversation connected") : t(offlineMode || !cloudUnderstanding ? "Offline compatibility" : "Ready")}</span>
-              {live && speaking && <button type="button" className="text-link" onClick={() => { gateway.current?.invalidate(); setReply(session.controller.online.currentReply() ?? null); void liveSession.current?.interrupt().catch(() => setError(t("Live voice failed"))); }}>{t("Stop reply")}</button>}
+              {live && speaking && <button type="button" className="text-link" onClick={() => { void liveSession.current?.interrupt().catch(() => setError(t("Live voice failed"))); }}>{t("Stop reply")}</button>}
               {live && <button type="button" className="text-link" onClick={stopLive}>{t("End voice conversation")}</button>}
               {error && cloudUnderstanding && !offlineMode && <button type="button" className="text-link" onClick={() => void submitTyped()} disabled={!typed.trim() || sending}>{t("Retry")}</button>}
               {cloudUnderstanding && <button type="button" className="text-link" onClick={() => { stopLive(); setOfflineMode(!offlineMode); setReply(offlineMode ? session.controller.online.currentReply() ?? null : session.controller.reviewCurrent()); setError(""); }}>{t(offlineMode ? "Use model assistance" : "Use offline compatibility")}</button>}
@@ -1088,7 +1152,13 @@ export default function Speak(p: Props) {
               checked={cloudReadback}
               onChange={(e) => {
                 stopSpeech();
-                void liveSession.current?.setOutput(e.target.checked).catch(() => setError(t("Reconnect for audio")));
+                const enabled = e.target.checked;
+                if (liveSession.current) {
+                  if (enabled && !liveSession.current.supportsAudioOutput) {
+                    if (p.audioReady) void startLive(true, true).catch(() => setError(t("Speech unavailable")));
+                    else setError(t("Speech not ready"));
+                  } else void liveSession.current.setOutput(enabled).catch(() => setError(t("Speech unavailable")));
+                }
                 try {
                   localStorage.setItem(
                     "sakshi.cloudReadback",

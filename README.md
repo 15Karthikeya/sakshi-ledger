@@ -148,26 +148,36 @@ added to the two-command local architecture.
 
 ## Verification status
 
-Per the implementation-phase instruction, **no tests, builds, linting, type checks,
-browser automation, startup runs or live provider calls were executed for this
-restructure**. Existing tests are intact. Architecture and dependency paths were
-reviewed in source; runtime verification is deferred until requested.
+The backend restructure was initially reviewed in source without execution.
+The subsequent authorized Speak reliability phase passed the production build,
+124 focused TypeScript regressions and 16 Python regressions. These use local
+state and mocked transports; no browser automation or live provider calls were run.
+Live multilingual quality, mobile interactions and interruption latency remain
+separate verification work. The build reports a large lazy-loaded voice chunk.
 
 ## Unified conversations
 
 Consented online typing and speech use one native AgentSession and LLM tool loop.
 Typing bypasses STT. Muting the microphone keeps the conversation connected; a
-text-only connection upgrades through a new native room only when microphone
-publishing is explicitly requested. Device-owned drafts and bounded recent history
+text-only connection upgrades through a new native room when microphone publishing
+or previously uninitialized speech output is explicitly requested. Enabling output
+does not enable capture. Device-owned drafts and bounded recent history
 survive that transition. The panel respects manual collapse across navigation and
 only follows new messages while you are near the bottom.
 
+Native input and response IDs track request admission separately from completion.
+An interrupted request remains available through **Continue request**, even after
+the composer cleared. Continuation reconciles stable ledger operation IDs first.
+Leaving Speak mutes capture; returning does not automatically restart it.
+
 Financial tools prepare/revise one stable draft and offer one final review.
+A review becomes actionable only after its financial facts have been presented
+visually or its complete readout has finished. Queries, corrections and expiration
+invalidate the authoritative Save state.
 A later user response is interpreted by the LLM; the device checks the exact review,
 draft revision, real input turn, single-use authorization and unchanged ledger before
 saving. The on-screen Save button is an explicit alternative. Read-only queries need
 no approval. Offline compatibility is labelled and explicitly selectable; a failed
 online send is never silently parsed locally. Unsent text remains available for retry.
 
-See [conversation boundaries and deferred verification](docs/CONVERSATION.md).
-No runtime or provider verification is claimed for this implementation phase.
+See [conversation boundaries and verification limits](docs/CONVERSATION.md).

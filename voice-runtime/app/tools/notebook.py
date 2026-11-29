@@ -14,6 +14,7 @@ class ContextInput(Schema):
 
 
 class Command(Schema):
+    reviewWhenReady: bool | None = Field(default=None, description="Prepare/revise/reverse and offer the final review in this same call if complete. Use to avoid a separate review_entry round trip; missing facts still return an incomplete draft.")
     turnId: str = Field(min_length=1, max_length=100, description="Exact current user turnId from notebook state; never invent it.")
     draftId: str | None = Field(default=None, max_length=100)
     revision: int | None = Field(default=None, ge=1)

@@ -15,7 +15,7 @@ export class NotebookGateway {
     string,
     { digest: string; result: Promise<unknown> }
   >();
-  private turns = new Map<string, { text: string; result: Promise<unknown> }>();
+  private turns = new Map<string, { text: string; result: Promise<{ consumed: boolean; generate: boolean; context?: unknown }> }>();
   constructor(
     private controller: ConversationController,
     private replied: (reply: Reply) => Promise<void>,
@@ -31,7 +31,7 @@ export class NotebookGateway {
   close() {
     this.closed = true;
     this.cancellation.abort();
-    this.controller.online.invalidate();
+    this.controller.online.disconnected();
     this.generation++;
     this.turn = undefined;
   }
@@ -47,9 +47,10 @@ export class NotebookGateway {
     const allowed: Record<string, string[]> = {
       context: ["action", "offset", "limit", "search"],
       history: ["action", "offset"],
-      memory: ["action", "id", "text", "interrupted", "createdAt"],
+      response_started: ["action", "turnId", "responseId"],
+      response_completed: ["action", "turnId", "responseId", "status", "items"],
       invalidate: ["action"],
-      turn: ["action", "turnId", "text", "createdAt"],
+      turn: ["action", "turnId", "text", "createdAt", "resume"],
       command: ["action", "turnId", "callId", "command"],
     };
     const keys = allowed[String(v.action)];
@@ -63,10 +64,22 @@ export class NotebookGateway {
       if (!Number.isSafeInteger(offset) || (offset as number) < 0) throw new Error("Invalid memory page");
       return this.controller.online.history(offset as number);
     }
-    if (v.action === "memory") {
-      if (typeof v.id !== "string" || v.id.length > 100 || typeof v.text !== "string" || v.text.length > 4000 ||
-        (v.interrupted !== undefined && typeof v.interrupted !== "boolean")) throw new Error("Invalid conversation memory");
-      this.controller.online.remember({ id: v.id, role: "assistant", text: v.text, interrupted: v.interrupted as boolean | undefined, createdAt: v.createdAt as number | undefined });
+    if (v.action === "response_started" || v.action === "response_completed") {
+      if (typeof v.turnId !== "string" || typeof v.responseId !== "string" || !v.turnId.length || !v.responseId.length || v.turnId.length > 100 || v.responseId.length > 100)
+        throw new Error("Invalid native response identity");
+      if (v.action === "response_started") this.controller.online.started(v.turnId, v.responseId);
+      else {
+        if (!["completed", "interrupted", "failed"].includes(String(v.status)) || !Array.isArray(v.items) || v.items.length > 16)
+          throw new Error("Invalid native response receipt");
+        const items = v.items.map((item: unknown) => {
+          if (!item || typeof item !== "object" || !("id" in item) || !("text" in item) || typeof item.id !== "string" || typeof item.text !== "string" || item.id.length > 100 || item.text.length > 2000)
+            throw new Error("Invalid response item");
+          return { id: item.id, role: "assistant" as const, text: item.text };
+        });
+        const status = v.status;
+        if (status !== "completed" && status !== "interrupted" && status !== "failed") throw new Error("Invalid response outcome");
+        this.controller.online.completed(v.turnId, v.responseId, status, items);
+      }
       return { accepted: true };
     }
     if (v.action === "context") {
@@ -127,23 +140,28 @@ export class NotebookGateway {
     if (v.action === "turn") {
       if (typeof v.text !== "string" || !v.text.trim() || v.text.length > 1000)
         throw new Error("Invalid input");
+      if (v.resume !== undefined && typeof v.resume !== "boolean") throw new Error("Invalid resume option");
       const previous = this.turns.get(v.turnId);
       if (previous) {
         if (previous.text !== v.text) throw new Error("Conflicting turn");
-        return previous.result;
+        if (!v.resume) return { ...await previous.result, generate: false };
       }
+      if (!await this.controller.online.admission(v.turnId, v.text, v.resume === true))
+        return { consumed: false, generate: false, context: await this.controller.online.context() };
       this.cancellation.abort();
       this.cancellation = new AbortController();
       this.turn = v.turnId;
       const generation = ++this.generation;
-      this.controller.online.beginTurn(v.turnId, v.text, v.createdAt as number | undefined);
+      this.controller.online.beginTurn(v.turnId, v.text, v.createdAt as number | undefined, v.resume === true);
       this.heard(v.turnId, v.text);
       const result = (async () => {
-        const { employers: _employers, ...context } = await this.controller.online.context();
+        const { employers, ...facts } = await this.controller.online.context();
+        if (this.closed || generation !== this.generation) return { consumed: false, generate: false };
+        const context = { ...facts, employers: employers.slice(0, 8).map(e => ({ ...e, aliases: e.aliases.slice(0, 3) })), employerCount: employers.length, nextOffset: employers.length > 8 ? 8 : undefined };
         const snapshot = this.controller.online.currentReply();
         if (snapshot && !this.closed && generation === this.generation)
           await this.replied({ ...snapshot, navigate: undefined, saved: undefined, say: "" });
-        return { consumed: false, context };
+        return { consumed: false, generate: true, context };
       })();
       // Keep retry IDs bounded without expiring an active conversation.
       if (this.turns.size >= 256) this.turns.delete(this.turns.keys().next().value!);
@@ -218,6 +236,7 @@ function voiceReply(reply: Reply) {
       : undefined,
     balances: reply.balances?.slice(0, 8),
     reviewId: reply.reviewId,
+    review: reply.review,
     missing: reply.missing,
     history: [] as NonNullable<Reply["history"]>,
     historyNextOffset: reply.historyNextOffset,

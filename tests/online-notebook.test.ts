@@ -7,7 +7,11 @@ function online() {
   const state = app.ctl.online;
   const run = (operation: Parameters<typeof state.execute>[0], turn = "t1") => state.execute(operation, turn);
   const draft = () => state.view()!;
-  const review = (turn = "t1") => run({ operation: "review_entry", draftId: draft().id, revision: draft().version }, turn);
+  const review = async (turn = "t1") => {
+    const result = await run({ operation: "review_entry", draftId: draft().id, revision: draft().version }, turn);
+    state.presentReview(result.reviewId!); // Simulate the user seeing the complete financial review.
+    return result;
+  };
   return { ...app, notebook: state, run, draft, review };
 }
 
@@ -103,7 +107,7 @@ describe("LLM proposals and device-owned conversational state", () => {
     const a = online();
     for (let n = 0; n < 24; n++) {
       a.notebook.beginTurn(`t${n}`, `message ${n}`);
-      a.notebook.remember({ id: `a${n}`, role: "assistant", text: `answer ${n}`, interrupted: n === 23 });
+      a.notebook.remember({ id: `a${n}`, turnId: `t${n}`, role: "assistant", text: `answer ${n}`, interrupted: n === 23 });
     }
     const rows: ReturnType<typeof a.notebook.history>["messages"] = [];
     let offset: number | undefined = 0;

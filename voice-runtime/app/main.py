@@ -21,6 +21,7 @@ from app.providers.registry import ProviderError, registry
 from app.services.notebook import (
     NotebookBridge,
     install_notebook_rpc,
+    install_response_receipts,
     prepare_turn,
     restore_history,
     turn_context,
@@ -45,6 +46,8 @@ class SakshiAgent(MainAgent):
             raise StopResponse()
         async with self.bridge.lock:
             result = await prepare_turn(self.bridge, self.session, text, new_message.id, new_message.created_at)
+            if result.get("generate") is False:
+                raise StopResponse()
             turn_context(turn_ctx, result)
         # Native chat history supplies language context. Current device facts must
         # be fetched with notebook_context, never cached employer IDs/balances.
@@ -170,25 +173,7 @@ async def voice_session(ctx: JobContext):
         record=False,
     )
     await restore_history(agent, bridge)
-    memory_tasks = set()
-
-    @session.on("conversation_item_added")
-    def remember_item(event):
-        item = event.item
-        bridge.last_activity = time.monotonic()
-        if item.role != "assistant" or not item.text_content:
-            return
-
-        async def remember():
-            try:
-                await bridge.call("memory", id=item.id, text=item.text_content[:4000],
-                                  interrupted=getattr(item, "interrupted", False),
-                                  createdAt=item.created_at * 1000)
-            except Exception:
-                logger.warning("Conversation checkpoint unavailable; ledger outcome is unchanged")
-        task = asyncio.create_task(remember())
-        memory_tasks.add(task)
-        task.add_done_callback(memory_tasks.discard)
+    install_response_receipts(ctx, session, bridge)
 
     await install_workbench(ctx, session, lang, orchestrator)
     install_notebook_rpc(ctx, session, agent, bridge)
@@ -210,9 +195,7 @@ async def voice_session(ctx: JobContext):
 
     async def cleanup():
         expiry.cancel()
-        for task in memory_tasks:
-            task.cancel()
-        await asyncio.gather(expiry, *memory_tasks, return_exceptions=True)
+        await asyncio.gather(expiry, return_exceptions=True)
 
     ctx.add_shutdown_callback(cleanup)
 

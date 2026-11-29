@@ -1,0 +1,22 @@
+/** Application receipts around the native AgentSession, not another execution loop. */
+export type TurnStatus = "submitted" | "accepted" | "processing" | "awaiting_clarification"
+  | "awaiting_authorization" | "completed" | "interrupted" | "failed" | "uncertain";
+export interface TurnReceipt {
+  id: string;
+  text: string;
+  order: number;
+  status: TurnStatus;
+  responseId?: string;
+  resumable: boolean;
+  committing?: boolean;
+  draftId?: string;
+}
+export type ReviewStatus = "prepared" | "awaiting_authorization" | "superseded" | "expired" | "saving" | "saved" | "uncertain";
+export interface ReviewView {
+  id: string;
+  draftId: string;
+  revision: number;
+  status: ReviewStatus;
+  canSave: boolean;
+  expiresAt: number;
+}

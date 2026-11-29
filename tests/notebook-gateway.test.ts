@@ -25,7 +25,9 @@ const command = (
 // typed proposals and actual user-turn provenance without executing a model.
 async function review(a: ReturnType<typeof make>, turnId = "t1") {
   const draft = a.replies.at(-1).draft;
-  return command(a.gateway, { operation: "review_entry", draftId: draft.id, revision: draft.version }, crypto.randomUUID(), turnId) as Promise<any>;
+  const result = await command(a.gateway, { operation: "review_entry", draftId: draft.id, revision: draft.version }, crypto.randomUUID(), turnId) as any;
+  a.ctl.online.presentReview(result.reply.reviewId);
+  return result;
 }
 async function authorize(a: ReturnType<typeof make>, text = "yes", turnId = "approve") {
   const offered = a.replies.at(-1);

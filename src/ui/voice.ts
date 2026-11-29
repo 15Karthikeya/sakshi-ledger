@@ -34,10 +34,10 @@ export function cloudReadbackAllowed(): boolean {
 }
 
 /** No-key speech compatibility and readback through the unified native runtime. */
-export function createVoiceKit(runtimeAvailable: boolean): VoiceKit {
+export function createVoiceKit(runtimeAvailable: boolean | (() => boolean)): VoiceKit {
   const stt: SpeechRecognitionProvider[] = [];
   const tts: SpeechSynthesisProvider[] = [];
-  if (runtimeAvailable) tts.push(new RuntimeReadback());
+  if (runtimeAvailable) tts.push(new RuntimeReadback(typeof runtimeAvailable === "function" ? runtimeAvailable : () => runtimeAvailable));
   const b = new BrowserSTT();
   if (b.isAvailable()) stt.push(b);
   const bt = new BrowserTTS();
@@ -45,7 +45,7 @@ export function createVoiceKit(runtimeAvailable: boolean): VoiceKit {
   return {
     stt,
     tts,
-    playback: new SpeechPlayback(tts, () => cloudReadbackAllowed()),
+    playback: new SpeechPlayback(tts, provider => provider.isAvailable() && cloudReadbackAllowed()),
   };
 }
 

@@ -84,7 +84,9 @@ export default function App() {
     refreshId = useRef(0);
   currentSession.current = session;
   // Discovery must never recreate playback and tear down an active conversation.
-  const kit = useMemo(() => createVoiceKit(true), []);
+  const readinessRef = useRef(readiness);
+  readinessRef.current = readiness;
+  const kit = useMemo(() => createVoiceKit(() => readinessRef.current.audio), []);
   const metrics = useMemo(() => new VoiceMetricsCollector(), []);
 
   const refresh = useCallback(async () => {
@@ -293,6 +295,7 @@ export default function App() {
             <div hidden={tab !== "speak" && tab !== "settings"}>
               <Speak
                 {...shared}
+                active={tab === "speak"}
                 settings={tab === "settings"}
                 messages={messages}
                 setMessages={setMessages}

@@ -1,4 +1,5 @@
 import { NotebookState } from "./notebookState";
+import type { ReviewView } from "./lifecycle";
 import { queryLedger } from "../domain/queries";
 import type { LedgerQuery } from "../nlu/queries";
 import { ui } from "../i18n/ui";
@@ -65,8 +66,10 @@ type Pending =
   | { type: "PICK_RECORD"; records: Transaction[] };
 
 export interface DraftView {
+  operation?: "entry" | "correction" | "reversal";
+  original?: { id: string; amountPaise: number; date: string; type: Transaction["type"]; employerName: string };
   id?: string;
-  status?: "incomplete" | "review" | "saved" | "cancelled";
+  status?: "incomplete" | "review" | "saving" | "saved" | "cancelled" | "uncertain";
   employerName?: string;
   earnedPaise?: number;
   paidPaise?: number;
@@ -76,6 +79,7 @@ export interface DraftView {
   version: number;
 }
 export interface Reply {
+  review?: ReviewView;
   reviewId?: string;
   history?: Transaction[];
   historyTruncated?: boolean;

@@ -5,8 +5,9 @@ import type { VoiceSession } from "./session";
 export class RuntimeReadback implements SpeechSynthesisProvider {
   readonly name = "voice-runtime";
   private owned?: VoiceSession;
+  constructor(private available: () => boolean = () => true) {}
   isAvailable() {
-    return true;
+    return this.available();
   }
   stop() {
     this.owned?.close();
