@@ -83,7 +83,25 @@ export class VoiceSession {
       const room = new Room({ adaptiveStream: true, dynacast: true });
       this.room = room;
       room.registerRpcMethod("sakshi.notebook", async (data) => {
-        const participant = room.remoteParticipants.get(data.callerIdentity);
+        let participant = room.remoteParticipants.get(data.callerIdentity);
+        // RPC data can arrive before the SDK delivers the participant roster.
+        const deadline = Date.now() + 3000;
+        while (!participant && !this.closed && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          participant = room.remoteParticipants.get(data.callerIdentity);
+        }
+        // The worker can request notebook context before connect() resolves.
+        // Bind only the sole SDK-authenticated agent, never an arbitrary caller.
+        if (
+          !this.closed &&
+          !this.agent &&
+          participant?.kind === ParticipantKind.AGENT &&
+          [...room.remoteParticipants.values()].filter(
+            (p) => p.kind === ParticipantKind.AGENT,
+          ).length === 1
+        ) {
+          this.agent = participant;
+        }
         if (!this.current(participant) || data.payload.length > 15000)
           throw new RpcError(2001, "Notebook access denied");
         const result = JSON.stringify(

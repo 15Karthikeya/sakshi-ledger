@@ -3,6 +3,7 @@ const fake = vi.hoisted(() => ({
   rooms: [] as any[],
   mic: vi.fn(async (_v: boolean) => {}),
   ready: true,
+  connectHook: undefined as undefined | ((room: any) => Promise<void>),
 }));
 vi.mock("livekit-client", () => ({
   ParticipantKind: { AGENT: 4 },
@@ -59,7 +60,9 @@ vi.mock("livekit-client", () => ({
       this.events.set(name, handler);
       return this;
     }
-    async connect() {}
+    async connect() {
+      await fake.connectHook?.(this);
+    }
     async startAudio() {}
     async disconnect() {}
   },
@@ -78,6 +81,7 @@ afterEach(() => {
   fake.mic.mockReset();
   fake.mic.mockResolvedValue(undefined);
   fake.ready = true;
+  fake.connectHook = undefined;
 });
 const credentials = () =>
   vi.stubGlobal(
@@ -203,4 +207,27 @@ describe("native readback lifecycle", () => {
     voice.close();
     await expect(result).rejects.toThrow();
   });
+});
+
+it("authenticates an early notebook RPC after the participant roster arrives", async () => {
+  credentials();
+  const c = callbacks();
+  fake.connectHook = async (room) => {
+    const agent = room.remoteParticipants.get("agent");
+    room.remoteParticipants.clear();
+    const pending = room.methods.get("sakshi.notebook")({
+      callerIdentity: "agent",
+      payload: '{"action":"context"}',
+    });
+    setTimeout(() => room.remoteParticipants.set("agent", agent), 25);
+    await pending;
+  };
+  const voice = new VoiceSession(c);
+  try {
+    await voice.start("en-IN");
+    expect(c.notebook).toHaveBeenCalledOnce();
+    expect(fake.mic).toHaveBeenCalledWith(true);
+  } finally {
+    voice.close();
+  }
 });

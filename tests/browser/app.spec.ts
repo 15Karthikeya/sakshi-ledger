@@ -576,6 +576,9 @@ test("LiveKit needs explicit session consent and a failed session recovers to ty
     "Could not connect the voice conversation",
   );
   expect(calls).toBe(1);
+  await start.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect.poll(() => calls).toBe(2);
   await command(page, "Nirmala earned 500");
   await expect(page.locator(".chat-line.assistant").last()).toBeVisible();
 });

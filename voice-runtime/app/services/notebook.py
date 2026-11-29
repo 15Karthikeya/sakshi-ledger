@@ -6,6 +6,7 @@ confirm approval, mutate records, or choose the linked actor.
 
 import asyncio
 import json
+import logging
 from uuid import uuid4
 
 from livekit import rtc
@@ -45,7 +46,12 @@ class NotebookBridge:
             return result
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as error:
+            logging.getLogger("sakshi.voice").warning(
+                "notebook_rpc_failed type=%s code=%s",
+                type(error).__name__,
+                getattr(error, "code", None),
+            )
             raise ToolFailure(
                 "notebook_unavailable",
                 "Check the notebook on screen. No successful save is assumed.",

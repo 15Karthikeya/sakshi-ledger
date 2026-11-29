@@ -88,6 +88,7 @@ export default function Speak(p: Props) {
   const liveRequest = useRef<AbortController | null>(null);
   const [live, setLive] = useState(false);
   const [liveConsent, setLiveConsent] = useState(false);
+  const [liveReady, setLiveReady] = useState(false);
   const [meterVisible, setMeterVisible] = useState(false);
   const meterRef = useRef<HTMLDivElement>(null);
   const speechToken = useRef(0),
@@ -435,6 +436,7 @@ export default function Speak(p: Props) {
         localStorage.removeItem("sakshi.micConsent");
         localStorage.removeItem("sakshi.micConsent.sarvam");
         localStorage.removeItem("sakshi.micConsent.browser");
+        localStorage.removeItem("sakshi.micConsent.livekit.v1");
         localStorage.removeItem("sakshi.cloudReadback");
         localStorage.removeItem("sakshi.cloudUnderstanding");
         setCloudReadback(false);
@@ -461,6 +463,7 @@ export default function Speak(p: Props) {
     const request = new AbortController();
     liveRequest.current = request;
     setLiveConsent(false);
+    setLiveReady(false);
     p.setTab("speak");
     cancelCapture();
     stopSpeech();
@@ -521,6 +524,7 @@ export default function Speak(p: Props) {
       liveSession.current = voice;
       await voice.start(lang, textOnly, !textOnly || cloudReadbackAllowed());
       if (request.signal.aborted) voice.close();
+      else setLiveReady(true);
     } catch {
       const canceled = request.signal.aborted;
       if (liveRequest.current === request) stopLive();
@@ -597,15 +601,28 @@ export default function Speak(p: Props) {
             ? labels.speaking
             : busy
               ? t("Waiting")
-              : labels.tap;
+              : live
+                ? liveReady
+                  ? labels.listening
+                  : t("Waiting")
+                : labels.tap;
   const captureActive = stage !== "idle";
   const handleVoiceAction = () => {
     if (live) stopLive();
     else if (stage === "transcribing" || stage === "permission")
       cancelCapture();
     else if (speaking) stopSpeech();
-    else if (p.livekit && stage === "idle") setLiveConsent(true);
-    else void listen();
+    else if (p.livekit && stage === "idle") {
+      let approved = false;
+      try {
+        approved =
+          localStorage.getItem("sakshi.micConsent.livekit.v1") === "on";
+      } catch {
+        /* consent works for this conversation */
+      }
+      if (approved) void startLive();
+      else setLiveConsent(true);
+    } else void listen();
   };
 
   useEffect(() => {
@@ -1058,7 +1075,14 @@ export default function Speak(p: Props) {
           cloud
           help={t("Live voice privacy")}
           close={() => setLiveConsent(false)}
-          allow={() => void startLive()}
+          allow={() => {
+            try {
+              localStorage.setItem("sakshi.micConsent.livekit.v1", "on");
+            } catch {
+              /* consent works for this conversation */
+            }
+            void startLive();
+          }}
         />
       )}
     </section>
