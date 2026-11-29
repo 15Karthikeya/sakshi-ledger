@@ -2,6 +2,55 @@ import type { Lang } from "../domain/types";
 
 // Visible controls and recovery messages share the same language as spoken replies.
 const text = {
+  "More options": ["మరిన్ని ఎంపికలు", "और विकल्प"],
+  "Include each transaction": ["ప్రతి లావాదేవీ చేర్చండి", "हर लेन-देन शामिल करें"],
+  "Show my name": ["నా పేరు చూపించండి", "मेरा नाम दिखाएँ"],
+
+  "To collect": ["రావాల్సిన మొత్తం", "लेना बाकी"],
+  "Received so far": ["ఇప్పటివరకు అందినది", "अब तक मिले"],
+  "All saved records": ["సేవ్ చేసిన అన్ని లెక్కలు", "सभी दर्ज हिसाब"],
+  "Your conversation": ["మీ సంభాషణ", "आपकी बातचीत"],
+  "Speak naturally": ["సహజంగా మాట్లాడండి", "आसानी से बोलिए"],
+  "Tell Sakshi about your work or a payment.": [
+    "మీ పని లేదా అందిన డబ్బు గురించి చెప్పండి.",
+    "अपने काम या मिले पैसों के बारे में बताइए।",
+  ],
+  You: ["మీరు", "आप"],
+  "All time": ["అన్ని రోజులు", "पूरे समय का"],
+  "This month": ["ఈ నెల", "इस महीने"],
+  "Last 30 days": ["గత 30 రోజులు", "पिछले 30 दिन"],
+  "Choose dates": ["తేదీలు ఎంచుకోండి", "तारीखें चुनें"],
+  "Show records for": ["ఈ కాలపు లెక్కలు", "इस अवधि का हिसाब"],
+  "All employers": ["యజమానులందరూ", "सभी मालिक"],
+  "Back to employers": ["యజమానుల జాబితాకు", "मालिकों की सूची पर वापस"],
+  "Search employers": ["యజమాని పేరు వెతకండి", "मालिक का नाम खोजें"],
+  "No matching employers": ["ఆ పేరుతో యజమాని లేరు", "इस नाम का मालिक नहीं मिला"],
+  Transactions: ["లావాదేవీలు", "लेन-देन"],
+  "Work recorded": ["పని నమోదు", "काम दर्ज हुआ"],
+  Remaining: ["మిగిలినది", "बाकी"],
+  "Read replies aloud": ["జవాబులు చదివి వినిపించండి", "जवाब बोलकर सुनाएँ"],
+  "Reply voice privacy": [
+    "పేర్లు, మొత్తాలతో సహా జవాబులు చదవడానికి వాయిస్ సేవకు వెళ్ళవచ్చు.",
+    "जवाब सुनाने के लिए नाम और रकम सहित टेक्स्ट वॉइस सेवा को भेजा जा सकता है।",
+  ],
+  "Help understand my words": [
+    "నా మాటలను అర్థం చేసుకోవడంలో సహాయం",
+    "मेरी बात समझने में मदद",
+  ],
+  "Word help privacy": [
+    "మెరుగ్గా అర్థం చేసుకోవడానికి మీ మాటలు, యజమానుల పేర్లు, ప్రస్తుత నమోదు AI సేవకు పంపవచ్చు. ఆపినా సాధారణ నమోదు పనిచేస్తుంది.",
+    "बेहतर समझ के लिए आपकी बात, मालिकों के नाम और मौजूदा प्रविष्टि AI सेवा को भेजे जा सकते हैं। बंद होने पर भी सामान्य हिसाब चलता है।",
+  ],
+  "On this device": ["ఈ పరికరంలో", "इस डिवाइस पर"],
+  "Try with sample records": ["నమూనా లెక్కలతో ప్రయత్నించండి", "नमूना हिसाब से कोशिश करें"],
+  "Statement preview": ["వివరాల ముందుచూపు", "विवरण का पूर्वावलोकन"],
+  "Choose employer and period, then save or share.": [
+    "యజమాని, కాలం ఎంచుకుని సేవ్ చేయండి లేదా పంచుకోండి.",
+    "मालिक और अवधि चुनें, फिर सेव या साझा करें।",
+  ],
+  "New messages": ["కొత్త సందేశాలు", "नए संदेश"],
+  "Continue speaking": ["మాట్లాడటం కొనసాగించండి", "बोलते रहें"],
+
   "View ledger": ["లెక్కలు చూడండి", "हिसाब देखें"],
   Ledger: ["లెక్కలు", "हिसाब"],
   "Start voice conversation": ["వాయిస్ సంభాషణ ప్రారంభించండి", "वॉइस बातचीत शुरू करें"],
@@ -32,8 +81,8 @@ const text = {
     "क्लाउड की सहायता से समझ सक्रिय है",
   ],
   "Readback permission": [
-    "వినడానికి సెట్టింగ్‌లలో క్లౌడ్ రీడ్‌బ్యాక్ అనుమతించండి. పేర్లు, వేతనాలు వాయిస్ సేవకు వెళ్ళవచ్చు.",
-    "सुनने के लिए सेटिंग में क्लाउड रीडबैक की अनुमति दें। नाम और मज़दूरी वॉइस सेवा को भेजे जा सकते हैं।",
+    "వినడానికి సెట్టింగ్‌లలో జవాబులు చదివి వినిపించడం అనుమతించండి. పేర్లు, వేతనాలు వాయిస్ సేవకు వెళ్ళవచ్చు.",
+    "सुनने के लिए सेटिंग में जवाब बोलकर सुनाने की अनुमति दें। नाम और मज़दूरी वॉइस सेवा को भेजे जा सकते हैं।",
   ],
   "Try browser voice": ["బ్రౌజర్ వాయిస్ ప్రయత్నించండి", "ब्राउज़र वॉइस आज़माएँ"],
   "Allow cloud readback": [
@@ -225,6 +274,11 @@ const text = {
 } as const;
 export type UIKey = keyof typeof text;
 const english: Partial<Record<UIKey, string>> = {
+  "Reply voice privacy":
+    "Replies, including names and amounts, may be sent to a voice service to read aloud.",
+  "Word help privacy":
+    "Sends your words, employer names and current entry to an AI service for better understanding. Basic recording still works when this is off.",
+
   "Live voice active":
     "Microphone is on. Speak naturally; end the conversation to stop capture.",
   "Live voice privacy":
@@ -234,7 +288,7 @@ const english: Partial<Record<UIKey, string>> = {
   "Understanding privacy":
     "Sends your text, employer names and the current draft to the configured model service. Your full ledger stays on this device. Turn off to use local understanding. Available when a model is configured.",
   "Readback permission":
-    "To hear this, enable Allow cloud readback in Settings. Names and wage amounts may be sent to the voice service.",
+    "To hear this, enable Read replies aloud in Settings. Names and wage amounts may be sent to the voice service.",
   "Cloud readback privacy":
     "Off by default: replies appear on screen. When enabled, replies including employer names and wage amounts may be sent to Sarvam or your browser's voice service. Turn off anytime to stop playback and future requests.",
   "Share error": "Could not open WhatsApp. Allow popups or save a PDF instead.",

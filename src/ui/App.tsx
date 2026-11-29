@@ -3,7 +3,7 @@ import type { Employer, Lang, Transaction } from "../domain/types";
 import { createSession, type Mode } from "./session";
 import { createVoiceKit } from "./voice";
 import { VoiceMetricsCollector } from "../voice/metrics";
-import Speak from "./Speak";
+import Speak, { type ChatMessage } from "./Speak";
 import Ledger from "./Ledger";
 import Statement from "./Statement";
 import { ui } from "../i18n/ui";
@@ -44,6 +44,7 @@ export default function App() {
   const [lang, setLang] = useState<Lang>(
     () => LANGS.find((l) => l.id === preference("sakshi.lang"))?.id ?? "te-IN",
   );
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [mode, setMode] = useState<Mode>("real");
   const [workerName, setWorkerName] = useState(
     () => preference("sakshi.name") || "",
@@ -73,6 +74,7 @@ export default function App() {
       ),
     [mode],
   );
+  useEffect(() => setMessages([]), [session]);
   const currentSession = useRef(session),
     refreshId = useRef(0);
   currentSession.current = session;
@@ -186,7 +188,10 @@ export default function App() {
           ];
 
   return (
-    <div className="app-shell mx-auto flex h-full flex-col bg-paper">
+    <div
+      data-screen={tab}
+      className="app-shell mx-auto flex h-full flex-col bg-paper"
+    >
       <a className="skip-link no-print" href="#main-content">
         {t("Skip to content")}
       </a>
@@ -292,6 +297,8 @@ export default function App() {
               <Speak
                 {...shared}
                 settings={tab === "settings"}
+                messages={messages}
+                setMessages={setMessages}
                 mode={mode}
                 setMode={setMode}
                 setTab={setTab}

@@ -168,3 +168,15 @@ describe("conversation", () => {
     expect(await s.ledger.transactions()).toHaveLength(0);
   });
 });
+
+it("a partial payment confirmation never calls the payment itself an advance", async () => {
+  const s = await withSharma();
+  await s.ctl.handle("Sharma earned 1000");
+  await s.ctl.handle("yes");
+  const review = await s.ctl.handle("Sharma received 500");
+  expect(review.say).toContain("₹500 received");
+  expect(review.say).not.toContain("advance");
+  expect(await pending(s)).toBe(100000);
+  await s.ctl.handle("yes");
+  expect(await pending(s)).toBe(50000);
+});

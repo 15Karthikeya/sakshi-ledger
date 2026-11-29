@@ -107,7 +107,7 @@ See [VERIFICATION.md](VERIFICATION.md) for current evidence and device checks.
 
 
 Voice privacy: spoken readback is off by default across Speak, Ledger and Statement.
-Enable **Allow cloud readback** under **Settings** to permit replies
+Enable **Read replies aloud** under **Settings** to permit replies
 (including employer names and amounts) to be sent to Sarvam or the browser voice
 service. Turning it off interrupts playback and blocks subsequent speech requests.
 Microphone consent is specific to the selected provider. If capture fails, switching
@@ -122,7 +122,7 @@ fast model with function calling; model names are deliberately configuration, no
 embedded in the application. Other compatible endpoints can be selected by URL.
 No OpenAI account or OpenAI SDK is required for this adapter.
 
-Restart, then enable **Settings > Allow cloud understanding**. This is
+Restart, then enable **Settings > Help understand my words**. This is
 separate from speech consent. Only the utterance, selected language, employer
 metadata and current draft are disclosed; full transaction history stays local.
 No key, no model, no consent or no network leaves local interpretation available.
@@ -137,7 +137,7 @@ One model request has a 3.5-second server deadline and a 4.5-second client budge
 including the response body. Failure or invalid output falls back locally and
 opens a 30-second circuit breaker. No model retries or automatic write retries.
 Leaving Speak, hiding the page or revoking model consent cancels interpretation.
-The timing panel reports actual interpretation duration and fallback outcomes.
+Interpretation duration and fallback outcomes remain available on the session object for development.
 These deadlines are bounds, not measured response-time promises.
 
 ## Optional LiveKit streaming voice (local development)

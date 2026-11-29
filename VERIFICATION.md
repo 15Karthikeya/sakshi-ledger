@@ -1,5 +1,24 @@
 # Release audit
 
+## Conversation interface redesign
+
+- Home is a bounded, 60-message conversation view with user/assistant alignment,
+  automatic following, fixed totals and composer, and a reduced-motion voice indicator.
+  Conversation text stays in memory across tabs; saved financial records remain durable.
+- Employer overview contains names and lifetime balances. A separate detail screen
+  shows newest-first transactions with running balances, corrections and reversals.
+- Period presets replace default paired calendars. Custom dates remain available.
+- PDF preview/export supports one or all employers, transaction detail and name choices.
+  Browser Save as PDF remains the export mechanism, with A4 margins and page separation.
+- Settings use plain task labels; provider names, disabled setup controls and timing
+  diagnostics are removed from the settings UI. External processing still requires consent.
+- Payment confirmation no longer mistakes an entry's negative balance change for an advance.
+- Build/typecheck passed; 140 TypeScript tests passed. All 20 browser scenarios were
+  checked against the production build in installed Chrome, including focused reruns.
+  The cached headless browser intermittently timed out creating pages on this machine.
+- Phone/desktop screenshots and rendered Telugu/multi-employer PDFs were inspected.
+  These checks do not measure live provider latency or actual speech quality.
+
 ## Conversation orchestration branch
 
 This section supersedes the previous MVP audit below for branch

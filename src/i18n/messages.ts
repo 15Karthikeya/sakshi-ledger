@@ -59,13 +59,7 @@ const te: Messages = {
     ]
       .filter(Boolean)
       .join(", ");
-    const tail =
-      d.delta > 0
-        ? `బాకీ ${R(d.delta)}`
-        : d.delta < 0
-          ? `అడ్వాన్స్ ${R(-d.delta)}`
-          : "లెక్క సరి";
-    return `${d.name} గారు, ${parts}, ${tail}. ${dateWord("te-IN", d)}. సరైనదేనా?`;
+    return `${d.name} గారు, ${parts}. ${dateWord("te-IN", d)}. సరైనదేనా?`;
   },
   askEmployer: () => "ఏ యజమాని దగ్గర?",
   askAdd: (n) => `${n} కొత్త యజమానా? జోడించమంటారా?`,
@@ -104,13 +98,7 @@ const hi: Messages = {
     ]
       .filter(Boolean)
       .join(", ");
-    const tail =
-      d.delta > 0
-        ? `बाकी ${R(d.delta)}`
-        : d.delta < 0
-          ? `एडवांस ${R(-d.delta)}`
-          : "हिसाब बराबर";
-    return `${d.name} जी, ${parts}, ${tail}. ${dateWord("hi-IN", d)}. सही है?`;
+    return `${d.name} जी, ${parts}. ${dateWord("hi-IN", d)}. सही है?`;
   },
   askEmployer: () => "किसके यहाँ?",
   askAdd: (n) => `${n} नए मालिक हैं? जोड़ दूँ?`,
@@ -149,13 +137,7 @@ const en: Messages = {
     ]
       .filter(Boolean)
       .join(", ");
-    const tail =
-      d.delta > 0
-        ? `${R(d.delta)} pending`
-        : d.delta < 0
-          ? `${R(-d.delta)} advance`
-          : "settled";
-    return `${d.name}: ${parts}, ${tail}, ${dateWord("en-IN", d)}. Is that correct?`;
+    return `${d.name}: ${parts}, ${dateWord("en-IN", d)}. Is that correct?`;
   },
   askEmployer: () => "Which employer?",
   askAdd: (n) => `${n} is new. Add this person?`,

@@ -1,8 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import type { DraftView, Reply } from "../conversation/controller";
 import { summarize } from "../domain/ledger";
 import { formatINR } from "../domain/money";
-import { balanceText } from "../domain/statement";
 import { ui, workLabel } from "../i18n/ui";
 import { IndexedDbRepository } from "../storage/repository";
 import type { Tab } from "./App";
@@ -13,7 +19,14 @@ import { VoiceConsent } from "./VoiceConsent";
 import { cloudUnderstandingAllowed } from "../nlu/hybrid";
 import type { LiveVoiceSession } from "../voice/liveSession";
 
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+}
 interface Props extends Shared {
+  messages: ChatMessage[];
+  setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
   settings: boolean;
   mode: Mode;
   setMode: (m: Mode) => void;
@@ -28,11 +41,16 @@ type CaptureStage = "idle" | "permission" | "listening" | "transcribing";
 export default function Speak(p: Props) {
   const { session, lang, employers, txs, kit, metrics } = p,
     t = ui(lang);
-  const [heard, setHeard] = useState("");
+  const chatRef = useRef<HTMLDivElement>(null);
+  const [following, setFollowing] = useState(true);
   const [reply, setReply] = useState<Reply | null>(null);
   const [stage, setStage] = useState<CaptureStage>("idle");
   const [speaking, setSpeaking] = useState(false);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (following && chatRef.current)
+      chatRef.current.scrollTop = chatRef.current.scrollHeight;
+  }, [p.messages, reply, busy, p.settings, following]);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState("");
   const [consent, setConsent] = useState<number | null>(null);
@@ -95,7 +113,6 @@ export default function Speak(p: Props) {
   }, [session, kit, lang]);
   useEffect(() => {
     setReply(session.controller.reviewCurrent());
-    setHeard("");
   }, [session, lang]);
   useEffect(() => {
     const pause = () => {
@@ -119,15 +136,7 @@ export default function Speak(p: Props) {
       count: out.length,
     };
   }, [employers, txs]);
-  const recent = useMemo(
-    () =>
-      [...txs]
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        .slice(0, 5),
-    [txs],
-  );
-  const nameOf = (id: string) =>
-    employers.find((e) => e.id === id)?.name ?? "\u2014";
+  const received = useMemo(() => summarize(txs).receivedPaise, [txs]);
 
   async function speak(text: string, endedAt?: number) {
     if (!text || document.hidden) return;
@@ -166,7 +175,13 @@ export default function Speak(p: Props) {
     if (!session.controller.hasDraft() && endedAt === undefined)
       metrics.mark("task");
     try {
-      setHeard(text);
+      p.setMessages((rows) =>
+        [
+          ...rows,
+          { id: crypto.randomUUID(), role: "user" as const, text },
+        ].slice(-60),
+      );
+      setFollowing(true);
       setError("");
       metrics.mark("process");
       const start = performance.now();
@@ -185,6 +200,17 @@ export default function Speak(p: Props) {
       await p.refresh();
       if (result.ignored || my !== token.current) return;
       setReply(result);
+      if (result.say)
+        p.setMessages((rows) =>
+          [
+            ...rows,
+            {
+              id: crypto.randomUUID(),
+              role: "assistant" as const,
+              text: result.say,
+            },
+          ].slice(-60),
+        );
       if (result.navigate) {
         if (!remote) await speak(result.say, endedAt);
         if (my === token.current) {
@@ -368,8 +394,8 @@ export default function Speak(p: Props) {
       p.setWorkerName("");
       if (nameRef.current) nameRef.current.value = "";
       setTyped("");
-      setHeard("");
       setReply(null);
+      p.setMessages([]);
       await p.refresh();
     } catch {
       setError(t("Delete error"));
@@ -488,207 +514,178 @@ export default function Speak(p: Props) {
   const captureActive = stage !== "idle";
   const inputDisabled = busy || stage === "transcribing";
   return (
-    <section className={p.settings ? "preferences-screen" : "speak-screen"}>
+    <section
+      className={p.settings ? "preferences-screen" : "conversation-screen"}
+    >
       {!p.settings && (
         <>
-          {p.mode === "practice" && (
-            <button className="text-link" onClick={() => p.setMode("real")}>
-              {t("Exit practice")}
-            </button>
-          )}
-          <div className="screen-intro">
-            <p>
-              {lang === "te-IN"
-                ? "మీ పని. మీ లెక్క."
-                : lang === "hi-IN"
-                  ? "आपका काम। आपका हिसाब।"
-                  : "Your work. Your record."}
-            </p>
-            <h2>
-              {lang === "te-IN"
-                ? "ఈ రోజు లెక్క చెప్పండి"
-                : lang === "hi-IN"
-                  ? "आज का हिसाब बताइए"
-                  : "Keep track of today"}
-            </h2>
+          <div
+            className="conversation-totals"
+            aria-label={t("All saved records")}
+          >
+            <div>
+              <span>{t("To collect")}</span>
+              <strong className="balance-display">
+                {formatINR(owed.total)}
+              </strong>
+            </div>
+            <div>
+              <span>{t("Received so far")}</span>
+              <strong>{formatINR(received)}</strong>
+            </div>
           </div>
-          <div className="wage-summary">
-            <p className="text-sm text-ink/80">{labels.owed}</p>
-            <p className="balance-display">{formatINR(owed.total)}</p>
-            <p className="text-sm text-ink/80">
-              {t("Employer count")}: {owed.count}
-            </p>
-          </div>
-          <div className="voice-stage flex flex-col items-center">
-            <button
-              disabled={busy && !speaking}
-              aria-label={status}
-              aria-pressed={captureActive || speaking}
-              onClick={() =>
-                stage === "transcribing" || stage === "permission"
-                  ? cancelCapture()
-                  : speaking
-                    ? stopSpeech()
-                    : void listen()
-              }
-              className={`voice-button flex h-32 w-32 items-center justify-center rounded-full bg-brand-700 text-white ${stage === "listening" ? "pulse-ring" : ""}`}
-            >
-              {speaking ||
-              stage === "transcribing" ||
-              stage === "permission" ? (
-                <span aria-hidden="true" className="text-4xl">
-                  &#9632;
-                </span>
-              ) : (
-                <svg
-                  aria-hidden="true"
-                  width="44"
-                  height="44"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                >
-                  <rect x="9" y="2" width="6" height="12" rx="3" />
-                  <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
-                </svg>
-              )}
-            </button>
+          <div className="conversation-heading">
+            <div>
+              <h2>{t("Your conversation")}</h2>
+              <span className="conversation-state" role="status">
+                {status}
+              </span>
+            </div>
             <div
-              ref={meterRef}
-              hidden={!meterVisible}
-              className="voice-meter"
+              className={`voice-orbit ${captureActive || speaking || live ? "is-active" : ""}`}
               aria-hidden="true"
             >
-              {[0.45, 0.8, 1, 0.8, 0.45].map((scale, i) => (
-                <span
-                  key={i}
-                  style={{
-                    transform: `scaleY(calc(.2 + var(--voice-level, 0) * ${scale}))`,
-                  }}
-                />
-              ))}
+              <i />
+              <i />
+              <i />
+              <i />
+              <i />
             </div>
-            <p
-              role="status"
-              aria-live="polite"
-              className="mt-4 text-lg font-semibold"
-            >
-              {status}
-            </p>
-            {captureActive ? (
-              <button className="text-sm underline" onClick={cancelCapture}>
-                {t("Cancel")}
-              </button>
-            ) : (
-              <p className="mt-2 text-sm text-ink/80">
-                &ldquo;{labels.hint}&rdquo;
-              </p>
+          </div>
+          <div
+            ref={chatRef}
+            className="conversation-log"
+            role="log"
+            aria-label={t("Your conversation")}
+            aria-live="polite"
+            aria-relevant="additions"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              setFollowing(
+                el.scrollHeight - el.scrollTop - el.clientHeight < 70,
+              );
+            }}
+          >
+            {!p.messages.length && (
+              <div className="conversation-welcome">
+                <span className="welcome-symbol" aria-hidden="true">
+                  s
+                </span>
+                <h3>{t("Speak naturally")}</h3>
+                <p>{t("Tell Sakshi about your work or a payment.")}</p>
+                <p className="example-entry">“{labels.hint}”</p>
+              </div>
+            )}
+            {p.messages.map((message) => (
+              <div key={message.id} className={`chat-line ${message.role}`}>
+                <span className="chat-author">
+                  {message.role === "user" ? t("You") : "Sakshi"}
+                </span>
+                <p>{message.text}</p>
+              </div>
+            ))}
+            {busy && (
+              <div className="chat-line assistant">
+                <span className="chat-author">Sakshi</span>
+                <p className="thinking-dots" aria-label={t("Waiting")}>
+                  <i />
+                  <i />
+                  <i />
+                </p>
+              </div>
+            )}
+            {d && (
+              <div className="review-card mt-4 rounded-2xl border-2 border-brand-700 bg-white p-4">
+                <p className="text-sm font-semibold text-brand-700">
+                  {t("Not saved")}
+                </p>
+                <h2 className="text-xl font-bold">
+                  {d.employerName ?? t("Employer")}
+                </h2>
+                {d.earnedPaise !== undefined && (
+                  <p>
+                    {t("Earned")}: <b>{formatINR(d.earnedPaise)}</b>{" "}
+                    {d.work ? workLabel(lang, d.work) : ""}
+                  </p>
+                )}
+                {d.paidPaise !== undefined && (
+                  <p>
+                    {t("Received")}: <b>{formatINR(d.paidPaise)}</b>
+                  </p>
+                )}
+                <p>
+                  {t("Date")}: {d.date}
+                </p>
+                <p className="mt-2 text-sm text-ink/80">{t("Change hint")}</p>
+                <div className="mt-4 grid grid-cols-2 gap-3">
+                  {reply?.phase === "CONFIRMING" && (
+                    <button
+                      disabled={inputDisabled}
+                      onClick={() => void process("yes")}
+                      className="primary-button"
+                    >
+                      {labels.save}
+                    </button>
+                  )}
+                  <button
+                    disabled={busy}
+                    onClick={() => void process("cancel")}
+                    className="secondary-button"
+                  >
+                    {labels.cancel}
+                  </button>
+                </div>
+              </div>
             )}
           </div>
+          {!following && (
+            <button className="new-messages" onClick={() => setFollowing(true)}>
+              {t("New messages")} ↓
+            </button>
+          )}
           {error && (
-            <p role="alert" className="error-note mt-4">
+            <p role="alert" className="error-note">
               {error}
             </p>
           )}
-          {live && (
-            <button className="secondary-button mt-4" onClick={stopLive}>
-              {t("End voice conversation")}
-            </button>
-          )}
-          {live && (
-            <p className="mt-2 text-sm" role="status">
-              {t("Live voice active")}
-            </p>
-          )}
           {fallback !== null && stage === "idle" && (
-            <button
-              className="secondary-button mt-3"
-              onClick={() => setConsent(fallback)}
-            >
+            <button className="text-link" onClick={() => setConsent(fallback)}>
               {t("Try browser voice")}
             </button>
           )}
-          {heard && (
-            <p className="mt-4 break-words text-sm text-ink/80">
-              {t("Heard")}:{" "}
-              <span className="text-ink">&ldquo;{heard}&rdquo;</span>
+          {live && (
+            <p className="live-status" role="status">
+              {t("Live voice active")}
             </p>
           )}
-          {d && (
-            <div className="review-card mt-4 rounded-2xl border-2 border-brand-700 bg-white p-4">
-              <p className="text-sm font-semibold text-brand-700">
-                {t("Not saved")}
-              </p>
-              <h2 className="text-xl font-bold">
-                {d.employerName ?? t("Employer")}
-              </h2>
-              {d.earnedPaise !== undefined && (
-                <p>
-                  {t("Earned")}: <b>{formatINR(d.earnedPaise)}</b>{" "}
-                  {d.work ? workLabel(lang, d.work) : ""}
-                </p>
-              )}
-              {d.paidPaise !== undefined && (
-                <p>
-                  {t("Received")}: <b>{formatINR(d.paidPaise)}</b>
-                </p>
-              )}
-              <p>
-                {t(d.deltaPaise >= 0 ? "Pending change" : "Advance")}:{" "}
-                <b>{formatINR(Math.abs(d.deltaPaise))}</b>
-              </p>
-              <p>
-                {t("Date")}: {d.date}
-              </p>
-              <p className="mt-2 text-sm text-ink/80">{t("Change hint")}</p>
-              <div className="mt-4 grid grid-cols-2 gap-3">
-                {reply?.phase === "CONFIRMING" && (
-                  <button
-                    disabled={inputDisabled}
-                    onClick={() => void process("yes")}
-                    className="primary-button"
-                  >
-                    {labels.save}
-                  </button>
-                )}
+          {p.mode === "practice" && (
+            <div className="practice-tools">
+              <button className="text-link" onClick={() => p.setMode("real")}>
+                {t("Exit practice")}
+              </button>
+              {PRACTICE.map((x, i) => (
                 <button
-                  disabled={busy}
-                  onClick={() => void process("cancel")}
-                  className="secondary-button"
+                  key={x.id}
+                  className="period-chip"
+                  disabled={inputDisabled}
+                  onClick={() => void process(x.text)}
                 >
-                  {labels.cancel}
+                  {t(
+                    (
+                      [
+                        "Practice work",
+                        "Practice payment",
+                        "Practice balance",
+                        "Practice statement",
+                      ] as const
+                    )[i],
+                  )}
                 </button>
-              </div>
+              ))}
             </div>
           )}
-          {reply && (
-            <p className="mt-4 text-lg" role="status">
-              {reply.say}
-            </p>
-          )}
-          {reply?.saved && !reply.alreadySaved && (
-            <p className="mt-3 rounded-xl bg-brand-100 p-3 font-semibold text-brand-800">
-              &#10003; {labels.saved}
-            </p>
-          )}
-          {reply?.balances && (
-            <ul className="mt-3 space-y-2">
-              {reply.balances.map((b) => (
-                <li key={b.employerId}>
-                  {b.name}: {balanceText(b.balancePaise, lang)}
-                </li>
-              ))}
-            </ul>
-          )}
-          <label
-            htmlFor="typed-command"
-            className="mt-5 block text-sm font-semibold"
-          >
-            {t("Type command")}
-          </label>
           <form
-            className="command-form mt-2 flex gap-2"
+            className="chat-composer"
             onSubmit={(e) => {
               e.preventDefault();
               if (typed.trim() && !inputDisabled) {
@@ -697,6 +694,49 @@ export default function Speak(p: Props) {
               }
             }}
           >
+            <button
+              type="button"
+              className={`mic-action ${captureActive || speaking || live ? "recording" : ""}`}
+              disabled={busy && !speaking}
+              aria-label={live ? t("End voice conversation") : status}
+              aria-pressed={captureActive || speaking || live}
+              onClick={() => {
+                if (live) stopLive();
+                else if (stage === "transcribing" || stage === "permission")
+                  cancelCapture();
+                else if (speaking) stopSpeech();
+                else if (p.livekit && stage === "idle") setLiveConsent(true);
+                else void listen();
+              }}
+            >
+              {captureActive || speaking || live ? (
+                <svg
+                  aria-hidden="true"
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                >
+                  <rect x="6" y="6" width="12" height="12" rx="2" />
+                </svg>
+              ) : (
+                <svg
+                  aria-hidden="true"
+                  width="21"
+                  height="21"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                >
+                  <rect x="9" y="2" width="6" height="12" rx="3" />
+                  <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
+                </svg>
+              )}
+            </button>
+            <label className="sr-only" htmlFor="typed-command">
+              {t("Type command")}
+            </label>
             <input
               id="typed-command"
               disabled={inputDisabled}
@@ -704,105 +744,87 @@ export default function Speak(p: Props) {
               maxLength={1000}
               onChange={(e) => setTyped(e.target.value)}
               placeholder={labels.type}
-              className="min-w-0 flex-1 px-3"
+              autoComplete="off"
             />
             <button
+              className="send-action"
               disabled={inputDisabled || !typed.trim()}
-              className="primary-button px-4"
+              aria-label={labels.send}
             >
-              {labels.send}
+              <svg
+                aria-hidden="true"
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+              >
+                <path d="m4 12 16-8-5 16-3-6-8-2ZM12 14l8-10" />
+              </svg>
             </button>
           </form>
-          <div className="mt-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-semibold">
-                {t(
-                  p.mode === "practice"
-                    ? "Practice examples"
-                    : "Recent activity",
-                )}
-              </h2>
-              <button className="text-link" onClick={() => p.setTab("ledger")}>
-                {t("View ledger")} <span aria-hidden="true">→</span>
-              </button>
-            </div>
-            {p.mode === "practice" ? (
-              <div className="mt-3 grid grid-cols-2 gap-3">
-                {PRACTICE.map((x, i) => (
-                  <button
-                    disabled={inputDisabled}
-                    key={x.id}
-                    className="secondary-button px-2 text-sm"
-                    onClick={() => void process(x.text)}
-                  >
-                    {t(
-                      (
-                        [
-                          "Practice work",
-                          "Practice payment",
-                          "Practice balance",
-                          "Practice statement",
-                        ] as const
-                      )[i],
-                    )}
-                  </button>
-                ))}
-                <p className="col-span-2 text-sm text-ink/80">
-                  {t("Practice help")}
-                </p>
-              </div>
-            ) : (
-              <ul className="mt-3 space-y-3">
-                {!recent.length && (
-                  <li className="empty-state">{t("No entries")}</li>
-                )}
-                {recent.map((row) => (
-                  <li className="activity-row" key={row.id}>
-                    <span>
-                      {nameOf(row.employerId)}
-                      <small>
-                        {row.effectiveDate} &middot;{" "}
-                        {t(
-                          row.type === "PAYMENT_RECEIVED"
-                            ? "Received"
-                            : row.type === "WORK_LOGGED"
-                              ? "Work"
-                              : row.type === "REVERSAL"
-                                ? "Reversal"
-                                : "Correction",
-                        )}
-                      </small>
-                    </span>
-                    <b>{formatINR(row.amountPaise)}</b>
-                  </li>
-                ))}
-              </ul>
-            )}
+          <div
+            ref={meterRef}
+            hidden={!meterVisible}
+            className="voice-meter"
+            aria-hidden="true"
+          >
+            {[0.45, 0.8, 1, 0.8, 0.45].map((scale, i) => (
+              <span
+                key={i}
+                style={{
+                  transform: `scaleY(calc(.2 + var(--voice-level, 0) * ${scale}))`,
+                }}
+              />
+            ))}
           </div>
         </>
       )}
       {p.settings && (
-        <div className="settings-panel">
-          <h3>
-            {lang === "te-IN"
-              ? "మీ వివరాలు & ప్రాధాన్యతలు"
-              : lang === "hi-IN"
-                ? "आपकी जानकारी और प्राथमिकताएँ"
-                : "Your details & preferences"}
-          </h3>
-          <div className="grid gap-4 py-3">
-            <p className="text-sm" role="status">
-              {t(
-                session.interpretation?.engine === "llm"
-                  ? "Cloud understanding active"
-                  : "Local understanding active",
-              )}
-            </p>
-            <label className="consent-setting">
+        <div className="simple-settings">
+          <label className="field-label">
+            {t("Your name")}
+            <input
+              ref={nameRef}
+              defaultValue={p.workerName}
+              maxLength={100}
+              onBlur={(e) => p.setWorkerName(e.target.value.trim())}
+            />
+          </label>
+          <label className="preference-switch">
+            <span>
+              {t("Read replies aloud")}
+              <small>{t("Reply voice privacy")}</small>
+            </span>
+            <input
+              type="checkbox"
+              checked={cloudReadback}
+              onChange={(e) => {
+                stopSpeech();
+                stopLive();
+                try {
+                  localStorage.setItem(
+                    "sakshi.cloudReadback",
+                    e.target.checked ? "on" : "off",
+                  );
+                } catch {
+                  /* Off if preferences cannot be saved. */
+                }
+                setCloudReadback(cloudReadbackAllowed());
+              }}
+            />
+          </label>
+          {(p.llm || cloudUnderstanding) && (
+            <label className="preference-switch">
+              <span>
+                {t("Help understand my words")}
+                <small>{t("Word help privacy")}</small>
+              </span>
               <input
                 type="checkbox"
-                disabled={!p.llm}
                 checked={cloudUnderstanding}
+                disabled={!p.llm && !cloudUnderstanding}
                 onChange={(e) => {
                   interpretation.current?.abort();
                   try {
@@ -811,83 +833,18 @@ export default function Speak(p: Props) {
                       e.target.checked ? "on" : "off",
                     );
                   } catch {
-                    /* denied by default */
+                    /* Off if preferences cannot be saved. */
                   }
                   setCloudUnderstanding(cloudUnderstandingAllowed());
                 }}
               />
-              <span>
-                {t("Allow cloud understanding")}
-                <small className="block">{t("Understanding privacy")}</small>
-              </span>
             </label>
-            <label className="field-label">
-              {t("Your name")}
-              <input
-                ref={nameRef}
-                defaultValue={p.workerName}
-                maxLength={100}
-                onBlur={(e) => p.setWorkerName(e.target.value.trim())}
-              />
-            </label>
-            <p className="text-sm">
-              {t(p.sarvam ? "Cloud privacy" : "Browser privacy")}
-            </p>
-            <label className="consent-setting">
-              <input
-                type="checkbox"
-                checked={cloudReadback}
-                onChange={(e) => {
-                  stopSpeech();
-                  stopLive();
-                  try {
-                    localStorage.setItem(
-                      "sakshi.cloudReadback",
-                      e.target.checked ? "on" : "off",
-                    );
-                  } catch {
-                    /* remain denied if preference cannot be stored */
-                  }
-                  setCloudReadback(cloudReadbackAllowed());
-                }}
-              />
-              <span>
-                {t("Allow cloud readback")}
-                <small className="block">{t("Cloud readback privacy")}</small>
-              </span>
-            </label>
-            <p className="text-sm">{t("Local records")}</p>
-            <details>
-              <summary>{t("Voice timings")}</summary>
-              <p className="text-sm">{t("Timing help")}</p>
-              <pre className="overflow-x-auto rounded bg-white p-2 text-xs">
-                {JSON.stringify(
-                  {
-                    timings: metrics.summary(),
-                    outcomes: metrics.outcomeSummary(),
-                  },
-                  null,
-                  1,
-                )}
-              </pre>
-            </details>
-            {p.mode === "real" && (
-              <div className="border-t border-red-700/20 pt-4">
-                <button
-                  disabled={busy}
-                  className="danger-button w-full"
-                  onClick={() => void deleteAll()}
-                >
-                  {t("Delete all")}
-                </button>
-              </div>
-            )}
-          </div>
-          <div className="preference-group">
-            <h3>{t("Try practice")}</h3>{" "}
+          )}
+          <div className="settings-row">
+            <span>{t("Try with sample records")}</span>
             <button
+              className="text-link"
               disabled={busy}
-              className="text-sm font-semibold text-brand-700 underline"
               onClick={() => {
                 p.setMode(p.mode === "real" ? "practice" : "real");
                 p.setTab("speak");
@@ -896,22 +853,18 @@ export default function Speak(p: Props) {
               {t(p.mode === "real" ? "Try practice" : "Exit practice")}
             </button>
           </div>
-          {p.livekit && (
-            <div className="preference-group">
-              {p.livekit && (
-                <button
-                  className="secondary-button mt-4 w-full"
-                  disabled={busy || captureActive}
-                  onClick={() => (live ? stopLive() : setLiveConsent(true))}
-                >
-                  {t(
-                    live
-                      ? "End voice conversation"
-                      : "Start voice conversation",
-                  )}
-                </button>
-              )}
-            </div>
+          <div className="device-note">
+            <span>{t("On this device")}</span>
+            <p>{t("Local records")}</p>
+          </div>
+          {p.mode === "real" && (
+            <button
+              className="danger-link"
+              disabled={busy}
+              onClick={() => void deleteAll()}
+            >
+              {t("Delete all")}
+            </button>
           )}
         </div>
       )}
@@ -927,7 +880,7 @@ export default function Speak(p: Props) {
                 "on",
               );
             } catch {
-              /* consent applies to this turn */
+              /* Consent applies to this turn. */
             }
             setConsent(null);
             void listen(true, consent);
