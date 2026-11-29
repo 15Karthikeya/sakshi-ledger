@@ -3,6 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { VoiceGuard } from "./voiceGuard.js";
 import { issueVoiceSession, liveVoiceAvailable } from "./livekit.js";
+import {
+  acceptRuntimeState,
+  runtimeState,
+  engineReady,
+  canStartVoice,
+} from "./runtimeHealth.js";
 
 if (fs.existsSync(".env")) process.loadEnvFile(".env");
 
@@ -76,14 +82,27 @@ app.use("/api", (req, res, next) => {
   next();
 });
 
-app.get("/api/health", (_req, res) =>
+app.get("/api/health", (_req, res) => {
+  const runtime = runtimeState();
+  const available = liveVoiceAvailable() && engineReady();
   res.json({
+    // Compatibility fields describe engine readiness, never an inference probe.
     sarvam: false,
-    llm: false,
-    livekit: liveVoiceAvailable(),
+    llm: available,
+    livekit: available,
     engine: "voice-starter",
-  }),
-);
+    status: !runtime.enabled ? "local" : available ? "ready" : "degraded",
+    services: { api: "ready", media: runtime.media, worker: runtime.worker },
+    voice: {
+      enabled: runtime.enabled,
+      textReady: available,
+      speechReady: available && runtime.providers.stt && runtime.providers.tts,
+      providersConfigured: runtime.providers,
+      inference: "not_probed",
+      reason: runtime.reason,
+    },
+  });
+});
 app.post(
   "/api/voice-session",
   express.json({ limit: "1kb" }),
@@ -102,6 +121,12 @@ app.post(
       return res
         .status(400)
         .json({ error: "Voice consent and language required" });
+    if (!canStartVoice(req.body.textOnly === true, req.body.audio !== false))
+      return res.status(503).json({
+        error:
+          "Voice services are not ready. Check the backend terminal or type your entry.",
+        reason: runtimeState().reason,
+      });
     if (!reserve(req, res)) return;
     try {
       return res.json(
@@ -158,8 +183,33 @@ app.use(
   },
 );
 
-app.listen(PORT, () =>
-  console.log(
-    `Sakshi API on :${PORT} — Voice-Starter ${liveVoiceAvailable() ? "configured" : "local mode"}`,
-  ),
-);
+// Local development must not expose an anonymous token issuer on the LAN.
+const host = process.env.NODE_ENV === "development" ? "127.0.0.1" : "0.0.0.0";
+const server = app.listen(PORT, host, () => {
+  console.log(`Sakshi API on ${host}:${PORT}`);
+  if (process.connected) process.send?.({ type: "api-ready" });
+});
+let closing = false;
+function close() {
+  if (closing) return;
+  closing = true;
+  const force = setTimeout(() => server.closeAllConnections(), 5000);
+  force.unref();
+  server.close(() => {
+    clearTimeout(force);
+    if (process.connected) process.disconnect();
+  });
+}
+process.on("message", (message: unknown) => {
+  if (!message || typeof message !== "object") return;
+  const value = message as { type?: string; state?: unknown };
+  if (
+    value.type === "runtime-state" &&
+    process.env.SAKSHI_MANAGED_BACKEND === "true"
+  )
+    acceptRuntimeState(value.state);
+  if (value.type === "shutdown") close();
+});
+process.on("disconnect", close);
+process.on("SIGINT", close);
+process.on("SIGTERM", close);

@@ -1,3 +1,16 @@
-{ "name": "Sakshi – Voice Wage Diary", "short_name": "Sakshi", "start_url": "/", "display": "standalone",
-  "background_color": "#E9F5FF", "theme_color": "#344452",
-  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }] }
+{
+  "name": "Sakshi – Voice Wage Diary",
+  "short_name": "Sakshi",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F5F8FD",
+  "theme_color": "#1D4ED8",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

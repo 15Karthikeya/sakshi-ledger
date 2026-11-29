@@ -1,14 +1,11 @@
-"""Validated, backend-only telemetry and reliability controls."""
+"""Native provider reliability controls; no unused remote telemetry exporters."""
 
-from dataclasses import dataclass, field
-from urllib.parse import urlsplit
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
 class ObservabilitySettings:
-    otlp_endpoint: str = ""
-    prometheus_enabled: bool = False
-    sentry_dsn: str = field(default="", repr=False)
+    # Keep the composition interface and established performance defaults.
     provider_retries: int = 0
     provider_timeout: float = 8
 
@@ -23,53 +20,10 @@ class ObservabilitySettings:
             except ValueError:
                 raise ValueError(f"Invalid {key}") from None
 
-        endpoint = env.get("VOICE_OTLP_ENDPOINT", "").strip()
-        if endpoint:
-            try:
-                url = urlsplit(endpoint)
-                valid = (
-                    url.scheme in {"http", "https"}
-                    and url.hostname
-                    and not url.username
-                    and not url.password
-                    and not url.query
-                    and not url.fragment
-                )
-            except ValueError:
-                valid = False
-            if not valid:
-                raise ValueError(
-                    "VOICE_OTLP_ENDPOINT must be an HTTP URL without secrets"
-                )
-        flag = env.get("PROMETHEUS_ENABLED", "false").strip().lower()
-        if flag not in {"true", "false"}:
-            raise ValueError("PROMETHEUS_ENABLED must be true or false")
-        dsn = env.get("SENTRY_DSN", "").strip()
-        if dsn:
-            try:
-                parsed = urlsplit(dsn)
-                valid = (
-                    parsed.scheme in {"http", "https"}
-                    and parsed.hostname
-                    and parsed.username
-                    and parsed.path.strip("/")
-                    and not parsed.password
-                    and not parsed.query
-                    and not parsed.fragment
-                )
-            except ValueError:
-                valid = False
-            if not valid:
-                raise ValueError(
-                    "Invalid SENTRY_DSN; configure a public-key project DSN"
-                )
         retries = number("PROVIDER_MAX_RETRIES", 0, 0, 3)
         if not retries.is_integer():
             raise ValueError("PROVIDER_MAX_RETRIES must be an integer")
         return cls(
-            endpoint,
-            flag == "true",
-            dsn,
-            int(retries),
-            number("PROVIDER_TIMEOUT_SECONDS", 8, 1, 60),
+            provider_retries=int(retries),
+            provider_timeout=number("PROVIDER_TIMEOUT_SECONDS", 8, 1, 60),
         )

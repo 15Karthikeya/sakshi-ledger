@@ -1,5 +1,10 @@
 # Voice-Starter integration plan
 
+Current lifecycle/setup is documented in [ARCHITECTURE.md](ARCHITECTURE.md).
+Use the root `.env`, `npm run setup` once, and `npm run dev` + `npm run backend`.
+The following records the engine integration boundaries; the earlier manual
+multi-terminal startup and separate worker env example have been superseded.
+
 Branch: refactor/voice-starter-foundation, based on feat/conversation-orchestrator.
 Voice-Starter source: main only; files copied, no merge/cherry-pick/history import.
 

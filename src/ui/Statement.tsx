@@ -1,3 +1,5 @@
+import { Download, Share2, Volume2, Square, FileText } from "lucide-react";
+import { EmptyState } from "./primitives";
 import { useEffect, useMemo, useState } from "react";
 import { isoDate, shortDate, validDate } from "../domain/dates";
 import { formatINR } from "../domain/money";
@@ -89,7 +91,7 @@ export default function Statement({
         </div>
       </div>
       {!employers.length ? (
-        <p className="empty-state">{t("No records")}</p>
+        <EmptyState title={t("No records")} />
       ) : (
         <>
           <div className="statement-options no-print">
@@ -153,6 +155,11 @@ export default function Statement({
                       )
                 }
               >
+                {playback.speaking ? (
+                  <Square size={15} aria-hidden="true" />
+                ) : (
+                  <Volume2 size={17} aria-hidden="true" />
+                )}
                 {t(playback.speaking ? "Stop speech" : "Hear explanation")}
               </button>
             </div>
@@ -166,11 +173,22 @@ export default function Statement({
               )}
             </p>
           )}
-          <div id="statement-print">
+          <div
+            id="statement-print"
+            tabIndex={0}
+            role="region"
+            aria-label={t("Statement preview")}
+          >
             {statements.map((st) => (
               <div key={st.employer.id} className="statement-page">
                 <article className="statement-card">
-                  <h2 className="text-xl font-bold">{t("Wage statement")}</h2>
+                  <div className="document-header">
+                    <span className="document-brand">
+                      <FileText aria-hidden="true" size={22} />
+                      Sakshi
+                    </span>
+                    <h2>{t("Wage statement")}</h2>
+                  </div>
                   <dl className="statement-meta">
                     {showName && (
                       <div>
@@ -301,17 +319,7 @@ export default function Statement({
                 disabled={!valid}
                 onClick={() => window.print()}
               >
-                <svg
-                  aria-hidden="true"
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                >
-                  <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" />
-                </svg>
+                <Download aria-hidden="true" size={18} />
                 {t("Save PDF")}
               </button>
               <button
@@ -325,6 +333,7 @@ export default function Statement({
                   } else setShareError(true);
                 }}
               >
+                <Share2 aria-hidden="true" size={18} />
                 {t("Share on WhatsApp")}
               </button>
             </div>

@@ -7,6 +7,7 @@ import {
   AudioLines,
   ArrowDownLeft,
   Plus,
+  ChevronRight,
 } from "lucide-react";
 import {
   useEffect,
@@ -19,6 +20,7 @@ import {
 import type { DraftView, Reply } from "../conversation/controller";
 import { summarize } from "../domain/ledger";
 import { formatINR } from "../domain/money";
+import { StatusBadge, SummaryCard } from "./primitives";
 import { ui, workLabel } from "../i18n/ui";
 import { IndexedDbRepository } from "../storage/repository";
 import type { Tab } from "./App";
@@ -36,6 +38,7 @@ export interface ChatMessage {
   text: string;
 }
 interface Props extends Shared {
+  openTransaction: (id: string) => void;
   messages: ChatMessage[];
   setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
   settings: boolean;
@@ -46,8 +49,6 @@ interface Props extends Shared {
     id?: string,
     period?: { from?: string; to?: string },
   ) => void;
-  sarvam: boolean;
-  llm: boolean;
   livekit: boolean;
   setWorkerName: (n: string) => void;
 }
@@ -59,12 +60,10 @@ export default function Speak(p: Props) {
   const [expanded, setExpanded] = useState(false);
   const [following, setFollowing] = useState(true);
   const [reply, setReply] = useState<Reply | null>(null);
-  // A manual close survives transcription, the reply and playback of this turn.
-  // Only a fresh capture/session or a new typed submission opens it again.
+  // Manual disclosure belongs to the user across subsequent voice/text turns.
   const manuallyClosed = useRef(false);
   const openNewTurn = () => {
-    manuallyClosed.current = false;
-    setExpanded(true);
+    if (!manuallyClosed.current) setExpanded(true);
   };
   const [stage, setStage] = useState<CaptureStage>("idle");
   const [speaking, setSpeaking] = useState(false);
@@ -648,22 +647,38 @@ export default function Speak(p: Props) {
             className="conversation-totals"
             aria-label={t("All saved records")}
           >
-            <div>
-              <span>{t("Total earned")}</span>
-              <strong>{formatINR(totals.earnedPaise)}</strong>
-            </div>
-            <div>
-              <span>{t("Received so far")}</span>
-              <strong>{formatINR(received)}</strong>
-            </div>
-            <div>
-              <span>{t("To collect")}</span>
-              <strong className="balance-display">
-                {formatINR(owed.total)}
-              </strong>
-            </div>
+            <SummaryCard
+              label={t("Total earned")}
+              value={formatINR(totals.earnedPaise)}
+            />
+            <SummaryCard
+              label={t("Received so far")}
+              value={formatINR(received)}
+              tone="received"
+            />
+            <SummaryCard
+              label={t("To collect")}
+              value={formatINR(owed.total)}
+              tone="pending"
+              balance
+            />
           </div>
-          <div className={`voice-panel ${expanded ? "expanded" : "collapsed"}`}>
+          <div
+            className={`voice-panel ${expanded ? "expanded" : "collapsed"}`}
+            data-voice-state={
+              error
+                ? "error"
+                : speaking
+                  ? "speaking"
+                  : busy
+                    ? "thinking"
+                    : live && !liveReady
+                      ? "connecting"
+                      : captureActive || live
+                        ? "listening"
+                        : "ready"
+            }
+          >
             <div className="conversation-heading">
               <div>
                 <h2>{t("Speak")}</h2>
@@ -672,7 +687,27 @@ export default function Speak(p: Props) {
                   className="conversation-state"
                   role="status"
                 >
-                  {status}
+                  <StatusBadge
+                    tone={
+                      error
+                        ? "error"
+                        : captureActive || speaking || live || busy
+                          ? "primary"
+                          : "neutral"
+                    }
+                  >
+                    {error
+                      ? t("Voice unavailable")
+                      : speaking
+                        ? t("Speaking")
+                        : busy
+                          ? t("Thinking")
+                          : live && !liveReady
+                            ? t("Connecting")
+                            : captureActive || live
+                              ? t("Listening")
+                              : t("Ready")}
+                  </StatusBadge>
                 </span>
               </div>
               <button
@@ -681,14 +716,19 @@ export default function Speak(p: Props) {
                 aria-label={t("Voice control")}
                 aria-describedby="voice-state"
                 aria-pressed={captureActive || speaking || live}
-                disabled={busy && !speaking}
+                disabled={busy && !speaking && !live && !captureActive}
                 onClick={handleVoiceAction}
               >
-                <AudioLines aria-hidden="true" size={28} strokeWidth={1.5} />
+                {captureActive || live ? (
+                  <Square aria-hidden="true" size={18} />
+                ) : (
+                  <Mic aria-hidden="true" size={21} />
+                )}
               </button>
               <button
                 className="voice-expand"
                 aria-expanded={expanded}
+                aria-controls="speak-conversation"
                 aria-label={t(expanded ? "Collapse voice" : "Expand voice")}
                 onClick={() => {
                   manuallyClosed.current = expanded;
@@ -704,7 +744,7 @@ export default function Speak(p: Props) {
             </div>
             <div className="conversation-fade" aria-hidden="true" />
             {!expanded && (
-              <p className="voice-caption">
+              <p className="voice-caption" aria-live="polite">
                 {p.messages.at(-1)?.text ??
                   t("Tell Sakshi about your work or a payment.")}
               </p>
@@ -712,6 +752,7 @@ export default function Speak(p: Props) {
             <div
               ref={chatRef}
               className="conversation-log"
+              id="speak-conversation"
               hidden={!expanded}
               role="log"
               aria-label={t("Your conversation")}
@@ -763,10 +804,11 @@ export default function Speak(p: Props) {
                 </div>
               )}
               {d && (
-                <div className="review-card mt-4 rounded-2xl border-2 border-brand-700 bg-white p-4">
-                  <p className="text-sm font-semibold text-brand-700">
-                    {t("Not saved")}
-                  </p>
+                <div className="review-card">
+                  <div className="review-heading">
+                    <strong>{t("Review entry")}</strong>
+                    <StatusBadge tone="pending">{t("Not saved")}</StatusBadge>
+                  </div>
                   <h2 className="text-xl font-bold">
                     {d.employerName ?? t("Employer")}
                   </h2>
@@ -784,7 +826,7 @@ export default function Speak(p: Props) {
                   <p>
                     {t("Date")}: {d.date}
                   </p>
-                  <p className="mt-2 text-sm text-ink/80">{t("Change hint")}</p>
+                  <p className="review-hint">{t("Change hint")}</p>
                   <div className="mt-4 grid grid-cols-2 gap-3">
                     {reply?.phase === "CONFIRMING" && (
                       <button
@@ -871,7 +913,7 @@ export default function Speak(p: Props) {
               <button
                 type="button"
                 className={`mic-action ${captureActive || speaking || live ? "recording" : ""}`}
-                disabled={busy && !speaking}
+                disabled={busy && !speaking && !live && !captureActive}
                 aria-label={live ? t("End voice conversation") : status}
                 aria-pressed={captureActive || speaking || live}
                 onClick={handleVoiceAction}
@@ -929,33 +971,48 @@ export default function Speak(p: Props) {
             <ul>
               {recent.map((row) => (
                 <li key={row.id}>
-                  <span
-                    className={`update-symbol ${row.type === "PAYMENT_RECEIVED" ? "payment" : ""}`}
-                    aria-hidden="true"
+                  <button
+                    type="button"
+                    className="recent-entry"
+                    onClick={() => p.openTransaction(row.id)}
                   >
-                    {row.type === "PAYMENT_RECEIVED" ? (
-                      <ArrowDownLeft size={17} />
-                    ) : (
-                      <Plus size={17} />
-                    )}
-                  </span>
-                  <div>
-                    <strong>
-                      {employers.find((e) => e.id === row.employerId)?.name ??
-                        "—"}
-                    </strong>
-                    <small>
-                      {row.effectiveDate} ·{" "}
-                      {t(
-                        row.type === "PAYMENT_RECEIVED"
-                          ? "Payment received"
-                          : row.type === "REVERSAL"
-                            ? "Reversal"
-                            : "Work recorded",
+                    <span
+                      className={`update-symbol ${row.type === "PAYMENT_RECEIVED" ? "payment" : ""}`}
+                      aria-hidden="true"
+                    >
+                      {row.type === "PAYMENT_RECEIVED" ? (
+                        <ArrowDownLeft size={17} />
+                      ) : (
+                        <Plus size={17} />
                       )}
-                    </small>
-                  </div>
-                  <b>{formatINR(row.amountPaise)}</b>
+                    </span>
+                    <div>
+                      <strong>
+                        {employers.find((e) => e.id === row.employerId)?.name ??
+                          "—"}
+                      </strong>
+                      <small>
+                        {row.effectiveDate} ·{" "}
+                        {t(
+                          row.type === "PAYMENT_RECEIVED"
+                            ? "Payment received"
+                            : row.type === "REVERSAL"
+                              ? "Reversal"
+                              : "Work recorded",
+                        )}
+                      </small>
+                    </div>
+                    <b
+                      className={
+                        row.type === "PAYMENT_RECEIVED"
+                          ? "received-text"
+                          : "pending-text"
+                      }
+                    >
+                      {formatINR(row.amountPaise)}
+                    </b>
+                    <ChevronRight aria-hidden="true" size={18} />
+                  </button>
                 </li>
               ))}
             </ul>

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import os
 import sys
 from dataclasses import replace
 
@@ -87,7 +88,9 @@ async def voice_session(ctx: JobContext):
     bridge = NotebookBridge(ctx.room, identity)
     orchestrator = build_orchestrator(config, bridge)
     orchestrator.state.actor_id = identity
-    context = await bridge.context()
+    # Employer hints are an STT concern. Text/readback sessions do not need a
+    # microphone or notebook-context handshake just to start native playback.
+    context = {} if metadata.get("textOnly", False) else await bridge.context()
     names = tuple(
         e["name"]
         for e in context.get("context", {}).get("employers", [])
@@ -178,6 +181,8 @@ def create_server():
             (settings.stt, settings.llm, settings.tts, *settings.fallbacks)
         )
     server = AgentServer(
+        host="127.0.0.1",
+        port=int(os.environ.get("VOICE_WORKER_PORT", "8788")),
         drain_timeout=30,
         shutdown_process_timeout=140,
         **(

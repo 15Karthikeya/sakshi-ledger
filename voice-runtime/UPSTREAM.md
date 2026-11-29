@@ -2,6 +2,12 @@
 
 Copied from Voice-Starter **main**, snapshot ea46b1911a3f0c186c3d092f9289c2f85fdf8d2d. No git history imported.
 
+Sakshi now starts this engine internally through `npm run backend`; root `.env`
+is shared backend configuration. `app/managed.py` supervises the existing SDK's
+run/drain/close lifecycle; it is not another voice or inference implementation.
+Unused exporter/MCP configuration fields were removed; provider reliability
+settings and the native engine/catalog/tool boundaries are retained.
+
 Retained engine files (adaptations are tracked by Sakshi git):
 - `app/__init__.py`
 - `app/agents/__init__.py`

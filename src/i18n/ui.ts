@@ -2,6 +2,16 @@ import type { Lang } from "../domain/types";
 
 // Visible controls and recovery messages share the same language as spoken replies.
 const text = {
+  "Voice wage notebook": ["వాయిస్ జీతం నోట్‌బుక్", "आवाज़ से मज़दूरी का हिसाब"],
+  Ready: ["సిద్ధం", "तैयार"],
+  Connecting: ["అనుసంధానమవుతోంది", "जुड़ रहा है"],
+  Listening: ["వింటోంది", "सुन रहा है"],
+  Thinking: ["ఆలోచిస్తోంది", "सोच रहा है"],
+  Speaking: ["చెబుతోంది", "बोल रहा है"],
+  "Voice unavailable": ["వాయిస్ అందుబాటులో లేదు", "आवाज़ उपलब्ध नहीं"],
+  "Review entry": ["నమోదును సరిచూసుకోండి", "प्रविष्टि जाँचें"],
+  "Recorded on": ["నమోదు సమయం", "दर्ज किया गया"],
+  "Entry ID": ["నమోదు గుర్తింపు", "प्रविष्टि आईडी"],
   "Query date clarification": [
     "ఏ తేదీల లెక్కలు కావాలి? గత ఐదు రోజులు, గత నెల లేదా మొదటి, చివరి తేదీలు చెప్పండి.",
     "कौन सी तारीखों का हिसाब चाहिए? पिछले पाँच दिन, पिछला महीना या शुरू और अंत की तारीख बताएँ।",

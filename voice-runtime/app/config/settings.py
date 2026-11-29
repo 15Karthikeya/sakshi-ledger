@@ -19,14 +19,13 @@ from app.config.providers import (
 )
 from app.config.validation import (
     ConfigurationError,
-    boolean,
     require_credentials,
     validate_url,
 )
 from app.observability.config import ObservabilitySettings
 from app.providers.registry import Category, registry
 
-ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
 
 
 @dataclass(frozen=True)
@@ -51,8 +50,6 @@ class Settings:
     infrastructure: InfrastructureSettings = field(
         default_factory=InfrastructureSettings
     )
-    mcp_enabled: bool = False
-    mcp_config_file: str = "mcp.servers.json"
     tool_allowlist: tuple[str, ...] = (
         "notebook_context",
         "notebook_command",
@@ -132,10 +129,6 @@ class Settings:
             allow_batch_stt=stt_requirements.allow_batch,
             require_interim=stt_requirements.require_interim,
             turn_detection=stt_requirements.turn_detection,
-            mcp_enabled=boolean(values, "MCP_ENABLED"),
-            mcp_config_file=optional(
-                "MCP_CONFIG_FILE", use_case.mcp_config_file or "mcp.servers.json"
-            ),
             tool_allowlist=tools,
         )
 
@@ -150,7 +143,7 @@ class Settings:
 
 
 def load_settings() -> Settings:
-    """Process environment overrides backend/.env."""
+    """One application .env at the repository root; process values win."""
     load_dotenv(ENV_FILE, override=False)
     settings = Settings.from_env()
     if settings.profile_overrides:

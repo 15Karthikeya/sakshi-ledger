@@ -11,7 +11,8 @@ Native constructor tests use synthetic credentials and make no inference request
 - TTS accepts target_language_code, model and speaker. Native streaming is retained.
   Bulbul v3 speaker names and v4 Flash names are disjoint. The catalog's voice lists
   were checked against the installed models.py; v4 voices must match the selected language.
-- SARVAM_API_KEY remains worker-only. No browser REST adapter or Node Sarvam proxy remains.
+- SARVAM_API_KEY is backend-only in the root private `.env`; the Python provider
+  consumes it. No browser REST adapter or Node Sarvam inference proxy remains.
 
 Official references:
 - https://docs.livekit.io/agents/models/stt/sarvam/
