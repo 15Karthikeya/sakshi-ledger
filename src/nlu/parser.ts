@@ -71,46 +71,59 @@ export function classifyKind(raw: string): "PAID" | "EARNED" | undefined {
   return paid === earned ? undefined : paid ? "PAID" : "EARNED";
 }
 
+const DUPLICATE_CHOICES = {
+  SAME: [
+    "same",
+    "same entry",
+    "already recorded",
+    "duplicate",
+    "aade",
+    "ade",
+    "wahi",
+    "vahi",
+    "అదే",
+    "वही",
+  ],
+  ANOTHER: [
+    "another",
+    "another entry",
+    "another payment",
+    "add another",
+    "add new",
+    "separate",
+    "different",
+    "new",
+    "inkoka",
+    "ఇంకొకటి",
+    "doosra",
+    "dusra",
+    "दूसरा",
+    "alag",
+    "వేరే",
+  ],
+  CORRECT: [
+    "correct",
+    "correct existing",
+    "correct previous",
+    "correct previous record",
+    "replace",
+    "sari",
+    "సరి",
+    "sudhar",
+    "सुधार",
+  ],
+} as const;
+
 export function classifyDuplicate(
   raw: string,
-): "SAME" | "ANOTHER" | "CORRECT" | undefined {
-  const t = norm(raw),
-    tk = tokens(t);
-  if (
-    hasAny(t, tk, ["correct", "sari", "సరి", "sudhar", "सुधार", "replace"]) &&
-    !hasAny(t, tk, ["same"])
-  )
-    return "CORRECT";
-  if (
-    hasAny(t, tk, [
-      "another",
-      "separate",
-      "different",
-      "new",
-      "inkoka",
-      "ఇంకొకటి",
-      "doosra",
-      "dusra",
-      "दूसरा",
-      "alag",
-      "వేరే",
-    ])
-  )
-    return "ANOTHER";
-  if (
-    hasAny(t, tk, [
-      "same",
-      "aade",
-      "ade",
-      "wahi",
-      "vahi",
-      "అదే",
-      "वही",
-      "duplicate",
-    ])
-  )
-    return "SAME";
-  return undefined;
+): keyof typeof DUPLICATE_CHOICES | undefined {
+  // Require a complete answer so negated or conflicting choices stay pending.
+  const answer = tokens(norm(raw)).join(" ");
+  return (
+    Object.keys(DUPLICATE_CHOICES) as (keyof typeof DUPLICATE_CHOICES)[]
+  ).find((choice) =>
+    DUPLICATE_CHOICES[choice].some((phrase) => phrase === answer),
+  );
 }
 
 export function parseUtterance(raw: string, ctx: ParseContext): Parsed {

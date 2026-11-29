@@ -959,3 +959,25 @@ test("translated totals align with responsive phone and laptop navigation", asyn
     }
   }
 });
+
+test("denying a pending payment keeps only the confirmed work", async ({
+  page,
+}) => {
+  await english(page);
+  await command(
+    page,
+    "Sharma ji ke ghar five hundred ka kaam kiya, 200 rupaye mile",
+  );
+  await expect(page.getByText("Sharma is new.")).toBeVisible();
+  await command(page, "yes");
+  await expect(
+    page.getByText("₹500 work, ₹200 received", { exact: false }),
+  ).toBeVisible();
+  await command(page, "I didn't receive 200");
+  await expect(page.locator(".review-card")).toContainText("Earned: \u20b9500");
+  await expect(page.locator(".review-card")).not.toContainText("Received:");
+  await page.getByRole("button", { name: "Yes, save" }).click();
+  await expect(page.locator(".balance-display")).toHaveText("₹500");
+  await page.reload();
+  await expect(page.locator(".balance-display")).toHaveText("₹500");
+});

@@ -1,3 +1,12 @@
+# Main integration and financial safeguards - 29 November 2026
+
+- Merged main's payment-denial, exact-amount duplicate, ambiguous-choice and Web Locks compatibility fixes into the Voice-Starter architecture. Preserved both branches' changes when resolving controller and browser-test conflicts.
+- Added native notebook-tool regressions for denying a model-proposed payment and refusing to skip a different-amount duplicate. Native LLM understanding remains in AgentSession; the shared device executor enforces financial safety.
+- All 169 TypeScript tests passed; production build passed. The existing 25 browser scenarios passed. Main's additional denial/save/reload scenario passed after adapting its assertions to the current draft UI (26 scenarios verified in total).
+- Python runtime was unchanged by this merge; its prior 49 tests and lint checks remain the applicable verification. Live provider speech quality and physical latency remain unverified as described below.
+
+---
+
 # Voice-Starter architecture integration — 29 November 2026
 
 This section supersedes the earlier voice architecture and verification counts below.

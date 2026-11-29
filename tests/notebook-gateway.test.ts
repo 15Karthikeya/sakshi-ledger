@@ -214,3 +214,47 @@ it.each(["Sharma earned about 500", "Sharma did not receive 500"])(
     expect(await a.ledger.transactions()).toHaveLength(0);
   },
 );
+
+describe("main financial safeguards through native tools", () => {
+  it("removes a denied payment from a model-proposed combined entry", async () => {
+    const a = make();
+    const e = await a.ledger.addEmployer("Sharma");
+    await turn(a.gateway, "work 500, received 200");
+    await command(a.gateway, {
+      operation: "prepare_entry",
+      employerId: e.id,
+      earned: "500",
+      received: "200",
+    });
+    const denied: any = await turn(a.gateway, "I didn't receive 200", "t2");
+    expect(denied.consumed).toBe(true);
+    expect(a.replies.at(-1).draft.paidPaise).toBeUndefined();
+    await turn(a.gateway, "yes", "t3");
+    expect(await a.ledger.transactions()).toEqual([
+      expect.objectContaining({ type: "WORK_LOGGED", amountPaise: 50000 }),
+    ]);
+  });
+  it("keeps a different-amount duplicate pending until an explicit valid decision", async () => {
+    const a = make();
+    const e = await a.ledger.addEmployer("Sharma");
+    await a.ledger.commit({
+      commandId: "prior",
+      employerId: e.id,
+      date: "2026-11-28",
+      earnedPaise: 50000,
+    });
+    await turn(a.gateway, "work 600");
+    await command(a.gateway, {
+      operation: "prepare_entry",
+      employerId: e.id,
+      earned: "600",
+    });
+    await turn(a.gateway, "yes", "t2");
+    await turn(a.gateway, "same", "t3");
+    expect(a.replies.at(-1).phase).toBe("CLARIFYING");
+    expect(await a.ledger.transactions()).toHaveLength(1);
+    await turn(a.gateway, "another", "t4");
+    await turn(a.gateway, "yes", "t5");
+    expect((await a.ledger.summary()).earnedPaise).toBe(110000);
+  });
+});
