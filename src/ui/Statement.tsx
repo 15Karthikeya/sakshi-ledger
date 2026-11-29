@@ -66,7 +66,10 @@ export default function Statement({
   if (!employers.length)
     return <p className="empty-state">{t("No records")}</p>;
   return (
-    <section className="pt-4">
+    <section className="statement-screen">
+      <div className="page-heading no-print">
+        <h2>{t("Wage statement")}</h2>
+      </div>
       <div className="no-print space-y-3">
         <label className="field-label">
           {t("Employer")}

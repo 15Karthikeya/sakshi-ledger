@@ -107,7 +107,7 @@ See [VERIFICATION.md](VERIFICATION.md) for current evidence and device checks.
 
 
 Voice privacy: spoken readback is off by default across Speak, Ledger and Statement.
-Enable **Allow cloud readback** under **Speak > Settings** to permit replies
+Enable **Allow cloud readback** under **Settings** to permit replies
 (including employer names and amounts) to be sent to Sarvam or the browser voice
 service. Turning it off interrupts playback and blocks subsequent speech requests.
 Microphone consent is specific to the selected provider. If capture fails, switching
@@ -122,7 +122,7 @@ fast model with function calling; model names are deliberately configuration, no
 embedded in the application. Other compatible endpoints can be selected by URL.
 No OpenAI account or OpenAI SDK is required for this adapter.
 
-Restart, then enable **Speak > Settings > Allow cloud understanding**. This is
+Restart, then enable **Settings > Allow cloud understanding**. This is
 separate from speech consent. Only the utterance, selected language, employer
 metadata and current draft are disclosed; full transaction history stays local.
 No key, no model, no consent or no network leaves local interpretation available.

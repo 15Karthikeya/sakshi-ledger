@@ -119,7 +119,10 @@ export default function Ledger({
     );
   }
   return (
-    <section className="pt-4" aria-busy={busy}>
+    <section className="ledger-screen" aria-busy={busy}>
+      <div className="page-heading">
+        <h2>{t("Ledger")}</h2>
+      </div>
       <p className="text-sm text-ink/80">{t("Remaining wages")}</p>
       <p className="balance-display">{valid ? formatINR(owed) : "\u2014"}</p>
       <p className="mb-5 text-sm text-ink/80">

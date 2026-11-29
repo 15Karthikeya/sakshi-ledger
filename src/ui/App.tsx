@@ -24,7 +24,7 @@ function savePreference(key: string, value: string) {
   }
 }
 
-export type Tab = "speak" | "ledger" | "statement";
+export type Tab = "speak" | "ledger" | "statement" | "settings";
 const LANGS: { id: Lang; label: string }[] = [
   { id: "te-IN", label: "తెలుగు" },
   { id: "hi-IN", label: "हिन्दी" },
@@ -33,6 +33,14 @@ const LANGS: { id: Lang; label: string }[] = [
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("speak");
+  const mainRef = useRef<HTMLElement>(null);
+  const previousTab = useRef(tab);
+  useEffect(() => {
+    if (previousTab.current === tab) return;
+    previousTab.current = tab;
+    mainRef.current?.scrollTo(0, 0);
+    mainRef.current?.focus({ preventScroll: true });
+  }, [tab]);
   const [lang, setLang] = useState<Lang>(
     () => LANGS.find((l) => l.id === preference("sakshi.lang"))?.id ?? "te-IN",
   );
@@ -178,40 +186,61 @@ export default function App() {
           ];
 
   return (
-    <div className="app-shell mx-auto flex h-full max-w-md flex-col bg-paper">
+    <div className="app-shell mx-auto flex h-full flex-col bg-paper">
       <a className="skip-link no-print" href="#main-content">
         {t("Skip to content")}
       </a>
       <header className="no-print flex items-center justify-between px-5 pt-4">
-        <h1 className="brand text-xl font-bold text-green-700">
+        <h1 className="brand text-xl font-bold text-brand-700">
           <span className="brand-mark" aria-hidden="true">
-            s
+            <svg
+              aria-hidden="true"
+              width="25"
+              height="25"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+            >
+              <path d="M5 3h13a1 1 0 0 1 1 1v17H6a3 3 0 0 1-3-3V5a2 2 0 0 1 2-2Z" />
+              <path d="M7 3v13M3 17h16M11 7h5M11 11h5" />
+            </svg>
           </span>
           Sakshi
         </h1>
-        <select
-          aria-label={t("Language")}
-          value={lang}
-          onChange={(e) => setLang(e.target.value as Lang)}
-          className="min-h-[56px] rounded-lg border border-green-700/30 bg-white px-3 text-base"
+        <button
+          className="account-button"
+          aria-label={t("Settings")}
+          aria-current={tab === "settings" ? "page" : undefined}
+          onClick={() => setTab(tab === "settings" ? "speak" : "settings")}
         >
-          {LANGS.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.label}
-            </option>
-          ))}
-        </select>
+          <svg
+            aria-hidden="true"
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+          >
+            <path d="M4 7h16M4 17h16" />
+            <circle cx="9" cy="7" r="3" fill="white" />
+            <circle cx="15" cy="17" r="3" fill="white" />
+          </svg>
+          <span>{t("Settings")}</span>
+        </button>
       </header>
-      {mode === "practice" && (
-        <div className="no-print mx-5 mt-2 rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold text-white">
-          {t("Practice notice")}
-        </div>
-      )}
       <main
+        ref={mainRef}
         id="main-content"
         tabIndex={-1}
         className="min-h-0 flex-1 overflow-y-auto px-5 pb-6"
       >
+        {mode === "practice" && (
+          <div className="no-print mx-5 mt-2 rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold text-white">
+            {t("Practice notice")}
+          </div>
+        )}
         {!online && (
           <p role="status" className="notice mt-4">
             {t("Offline notice")}
@@ -239,9 +268,30 @@ export default function App() {
           </p>
         ) : (
           <>
-            {tab === "speak" && (
+            {tab === "settings" && (
+              <div className="page-heading">
+                <h2>{t("Settings")}</h2>
+                <label className="field-label">
+                  {t("Language")}
+                  <select
+                    aria-label={t("Language")}
+                    value={lang}
+                    onChange={(e) => setLang(e.target.value as Lang)}
+                    className="min-h-[56px] rounded-lg border border-brand-700/30 bg-white px-3 text-base"
+                  >
+                    {LANGS.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            )}
+            {(tab === "speak" || tab === "settings") && (
               <Speak
                 {...shared}
+                settings={tab === "settings"}
                 mode={mode}
                 setMode={setMode}
                 setTab={setTab}
@@ -264,15 +314,39 @@ export default function App() {
       </main>
       <nav
         aria-label={t("Main navigation")}
-        className="no-print grid grid-cols-3 border-t border-green-700/20 bg-white pb-[env(safe-area-inset-bottom)]"
+        className="no-print grid grid-cols-3 border-t border-brand-700/20 bg-white pb-[env(safe-area-inset-bottom)]"
       >
         {tabs.map(([id, label]) => (
           <button
             key={id}
             onClick={() => setTab(id)}
             aria-current={tab === id}
-            className={`text-base font-semibold ${tab === id ? "text-green-700 border-t-4 border-green-700" : "text-ink/60 border-t-4 border-transparent"}`}
+            className={`text-base font-semibold ${tab === id ? "text-brand-700 border-t-4 border-brand-700" : "text-ink/60 border-t-4 border-transparent"}`}
           >
+            <svg
+              aria-hidden="true"
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+            >
+              {id === "speak" ? (
+                <>
+                  <rect x="9" y="2" width="6" height="12" rx="3" />
+                  <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
+                </>
+              ) : id === "ledger" ? (
+                <>
+                  <path d="M4 3h16v18H4zM8 3v18M11 8h6M11 12h6M11 16h4" />
+                </>
+              ) : (
+                <>
+                  <path d="M6 2h9l4 4v16H6zM14 2v5h5M9 12h7M9 16h7" />
+                </>
+              )}
+            </svg>
             {label}
           </button>
         ))}

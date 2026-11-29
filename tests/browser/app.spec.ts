@@ -22,6 +22,8 @@ async function english(page: Page) {
   await expect(page.getByLabel("Type your entry")).toBeVisible();
 }
 async function command(page: Page, text: string) {
+  if (!(await page.getByLabel("Type your entry").isVisible()))
+    await page.getByRole("button", { name: "Speak", exact: true }).click();
   await page.getByLabel("Type your entry").fill(text);
   await page.getByRole("button", { name: "Send", exact: true }).click();
 }
@@ -85,6 +87,7 @@ test("two real tabs refresh after a write and practice remains isolated", async 
   await expect(second.locator(".balance-display")).toHaveText("₹0");
   await addWork(page);
   await expect(second.locator(".balance-display")).toHaveText("₹550");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page
     .getByRole("button", { name: "Try practice mode", exact: true })
     .click();
@@ -99,7 +102,9 @@ test("selected language persists and consent traps focus then restores it", asyn
   page,
 }) => {
   await english(page);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByLabel("Language", { exact: true }).selectOption("hi-IN");
+  await page.locator("nav button").first().click();
   await expect(page.locator("html")).toHaveAttribute("lang", "hi-IN");
   await page.getByRole("button", { name: "दबाकर बोलें", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "माइक्रोफ़ोन इस्तेमाल करें?" });
@@ -236,6 +241,12 @@ test("denied microphone recovers to typing without starting another recognition 
     });
   });
   await english(page);
+  if (
+    !(await page
+      .getByRole("button", { name: "Tap and speak", exact: true })
+      .isVisible())
+  )
+    await page.getByRole("button", { name: "Speak", exact: true }).click();
   await page
     .getByRole("button", { name: "Tap and speak", exact: true })
     .click();
@@ -255,7 +266,9 @@ test("Telugu labels fit and statement print output uses the same localized data"
 }) => {
   await english(page);
   await addWork(page);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByLabel("Language", { exact: true }).selectOption("te-IN");
+  await page.locator("nav button").first().click();
   await expect(page.locator("html")).toHaveAttribute("lang", "te-IN");
   await expect(page.getByText("Saved. Sharma:", { exact: false })).toHaveCount(
     0,
@@ -326,6 +339,12 @@ test("a late spoken yes after leaving Speak cannot save the old draft", async ({
   await english(page);
   await addWork(page);
   await command(page, "Sharma ji 600 ka kaam kiya");
+  if (
+    !(await page
+      .getByRole("button", { name: "Tap and speak", exact: true })
+      .isVisible())
+  )
+    await page.getByRole("button", { name: "Speak", exact: true }).click();
   await page
     .getByRole("button", { name: "Tap and speak", exact: true })
     .click();
@@ -367,7 +386,7 @@ test("cloud readback requires explicit opt-in for typed replies and can be revok
   await addWork(page);
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(requests).toBe(0);
-  await page.getByText("Settings", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   const optin = page.getByRole("checkbox", {
     name: "Allow cloud readback",
     exact: false,
@@ -379,6 +398,7 @@ test("cloud readback requires explicit opt-in for typed replies and can be revok
   await expect(
     page.getByRole("button", { name: "Tap and speak", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await optin.uncheck();
   const previous = requests;
   await command(page, "Sharma balance");
@@ -423,10 +443,16 @@ test("microphone provider failure offers fallback but waits for separate consent
   });
   await english(page);
   // Wait for the cloud provider health selection, not just the initial screen.
-  await page.getByText("Settings", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(
     page.getByText("Audio is sent to a cloud service", { exact: false }),
   ).toBeVisible();
+  if (
+    !(await page
+      .getByRole("button", { name: "Tap and speak", exact: true })
+      .isVisible())
+  )
+    await page.getByRole("button", { name: "Speak", exact: true }).click();
   await page
     .getByRole("button", { name: "Tap and speak", exact: true })
     .click();
@@ -490,7 +516,7 @@ test("model tools require consent, preserve review, and invalidate an uncertain 
   await command(page, "Sharma worked 500");
   await command(page, "cancel");
   expect(calls).toBe(0);
-  await page.getByText("Settings", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page
     .getByRole("checkbox", { name: "Allow cloud understanding", exact: false })
     .check();
@@ -528,7 +554,7 @@ test("model outage falls back to useful local parsing and does not retry each tu
     return route.fulfill({ status: 503, json: { error: "offline" } });
   });
   await english(page);
-  await page.getByText("Settings", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page
     .getByRole("checkbox", { name: "Allow cloud understanding", exact: false })
     .check();
@@ -540,6 +566,7 @@ test("model outage falls back to useful local parsing and does not retry each tu
   await command(page, "yes");
   await expect(page.locator(".balance-display")).toHaveText("₹625");
   expect(calls).toBe(1);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(
     page.getByText("Local understanding active", { exact: true }),
   ).toBeVisible();
@@ -569,7 +596,7 @@ test("leaving Speak aborts model interpretation before it can create a draft", a
       .catch(() => {});
   });
   await english(page);
-  await page.getByText("Settings", { exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page
     .getByRole("checkbox", { name: "Allow cloud understanding", exact: false })
     .check();
@@ -595,6 +622,7 @@ test("LiveKit needs explicit session consent and a failed session recovers to ty
     return route.fulfill({ status: 403, json: { error: "test disabled" } });
   });
   await english(page);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   const start = page.getByRole("button", {
     name: "Start voice conversation",
     exact: true,
@@ -621,4 +649,43 @@ test("LiveKit needs explicit session consent and a failed session recovers to ty
   await expect(
     page.getByRole("status").filter({ hasText: "is new" }),
   ).toBeVisible();
+});
+
+test("preferences are separate from recording and preserve an unconfirmed draft", async ({
+  page,
+}) => {
+  await english(page);
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await expect(page.getByText("Voice timings", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Try practice mode", exact: true }),
+  ).toHaveCount(0);
+  await command(page, "Anjali earned 500");
+  await command(page, "yes");
+  await expect(page.locator(".review-card")).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByLabel("Language", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Type your entry")).toHaveCount(0);
+  await page.getByRole("button", { name: "Speak", exact: true }).click();
+  await expect(page.locator(".review-card")).toBeVisible();
+  await expect(page.locator(".balance-display")).toHaveText("₹0");
+  await page.getByRole("button", { name: "Yes, save", exact: true }).click();
+  await expect(page.locator(".balance-display")).toHaveText("₹500");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const width of [320, 375, 768, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await expect(
+      page.getByRole("button", { name: "Tap and speak", exact: true }),
+    ).toBeVisible();
+    await page.locator("main").evaluate((el) => (el.scrollTop = 0));
+    await page.screenshot({
+      path: `test-results/redesign-home-${width}.png`,
+      fullPage: true,
+    });
+  }
 });
