@@ -58,11 +58,7 @@ export class LedgerService {
     label: string,
     aliases: string[],
   ): Promise<void> {
-    const employer = (await this.employers()).find(
-      (candidate) => candidate.id === id,
-    );
-    if (!employer) throw new Error("Employer not found");
-    await this.repo.saveEmployer({
+    await this.repo.updateEmployer(id, (employer) => ({
       ...employer,
       label: label.trim().slice(0, 64) || undefined,
       aliases: [
@@ -72,7 +68,7 @@ export class LedgerService {
             .filter((alias) => alias.length > 0 && alias.length <= 64),
         ),
       ].slice(0, 20),
-    });
+    }));
   }
 
   async summary(f: SummaryFilter = {}): Promise<BalanceSummary> {

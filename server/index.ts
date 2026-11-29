@@ -213,6 +213,8 @@ if (fs.existsSync(dist)) {
     }),
   );
   app.get("*", (_req, res) => {
+    if (_req.path.startsWith("/assets/") || path.extname(_req.path))
+      return res.status(404).end();
     res.setHeader("Cache-Control", "no-cache");
     res.sendFile(path.join(dist, "index.html"));
   });

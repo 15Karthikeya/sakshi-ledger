@@ -1,17 +1,46 @@
 const CACHE = "sakshi-shell-__BUILD_ID__";
 
+function validAsset(url, response) {
+  if (!response.ok || response.redirected) return false;
+  const type = (response.headers.get("content-type") || "").toLowerCase();
+  if (/\.js(?:\?|$)/.test(url)) return /(?:javascript|ecmascript)/.test(type);
+  if (/\.css(?:\?|$)/.test(url)) return type.includes("text/css");
+  if (/\.svg(?:\?|$)/.test(url)) return type.includes("image/svg+xml");
+  if (/\.webmanifest(?:\?|$)/.test(url)) return /(?:json|manifest)/.test(type);
+  return !type.includes("text/html");
+}
+async function cacheShell(shell) {
+  if (!shell.ok || !shell.headers.get("content-type")?.includes("text/html"))
+    throw new Error("Invalid shell");
+  const html = await shell.clone().text();
+  const assets = [...new Set(html.match(/(?<=["'])\/assets\/[^"' ]+/g) ?? [])];
+  if (!assets.some((url) => url.endsWith(".js")))
+    throw new Error("Shell has no scripts");
+  const ready = await Promise.all(
+    [...assets, "/manifest.webmanifest", "/icon.svg"].map(async (url) => {
+      const response = await fetch(url, { cache: "reload" });
+      if (!validAsset(url, response)) throw new Error("Invalid asset");
+      // Fully consume bodies before making any cache changes.
+      const blob = await response.blob();
+      return [
+        url,
+        new Response(blob, {
+          status: response.status,
+          headers: response.headers,
+        }),
+      ];
+    }),
+  );
+  const cache = await caches.open(CACHE);
+  for (const [url, response] of ready) await cache.put(url, response);
+  await cache.put("/", shell);
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
-      const cache = await caches.open(CACHE);
       const shell = await fetch("/", { cache: "reload" });
-      if (!shell.ok) throw new Error("App shell unavailable");
-      const html = await shell.clone().text();
-      const assets = [
-        ...new Set(html.match(/(?<=["'])\/assets\/[^"' ]+/g) ?? []),
-      ];
-      await cache.addAll(["/manifest.webmanifest", "/icon.svg", ...assets]);
-      await cache.put("/", shell);
+      await cacheShell(shell);
       // Existing tabs keep their current worker until closed; avoid mixed-version shells.
     })(),
   );
@@ -52,17 +81,11 @@ self.addEventListener("fetch", (event) => {
           const response = await fetch(request);
           if (response.ok) {
             // Only cache navigations whose full referenced asset set is available.
-            const html = await response.clone().text();
-            const assets = [
-              ...new Set(html.match(/(?<=["'])\/assets\/[^"' ]+/g) ?? []),
-            ];
             const shell = response.clone();
             event.waitUntil(
               (async () => {
                 try {
-                  const cache = await caches.open(CACHE);
-                  await cache.addAll(assets);
-                  await cache.put("/", shell);
+                  await cacheShell(shell);
                 } catch {
                   /* preserve the last complete offline shell */
                 }
@@ -86,7 +109,8 @@ self.addEventListener("fetch", (event) => {
         const cached = await cache.match(request);
         if (cached) return cached;
         const response = await fetch(request);
-        if (response.ok) await cache.put(request, response.clone());
+        if (validAsset(url.pathname, response))
+          await cache.put(request, response.clone());
         return response;
       })(),
     );

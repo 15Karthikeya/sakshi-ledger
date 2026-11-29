@@ -25,6 +25,14 @@ class MicrophoneLease {
 }
 export const microphoneLease = new MicrophoneLease();
 
+export function cloudReadbackAllowed(): boolean {
+  try {
+    return localStorage.getItem("sakshi.cloudReadback") === "on";
+  } catch {
+    return false;
+  }
+}
+
 /** Adapter selection: Sarvam first when the server has a key, browser speech as fallback, typed input always works. */
 export function createVoiceKit(sarvam: boolean): VoiceKit {
   const stt: SpeechRecognitionProvider[] = [];
@@ -38,5 +46,9 @@ export function createVoiceKit(sarvam: boolean): VoiceKit {
   if (b.isAvailable()) stt.push(b);
   const bt = new BrowserTTS();
   if (bt.isAvailable()) tts.push(bt);
-  return { stt, tts, playback: new SpeechPlayback(tts) };
+  return {
+    stt,
+    tts,
+    playback: new SpeechPlayback(tts, () => cloudReadbackAllowed()),
+  };
 }

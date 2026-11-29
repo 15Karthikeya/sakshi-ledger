@@ -160,7 +160,7 @@ const DAY_WORDS = new Set([
   "employers",
   "people",
 ]);
-const RX = /\d[\d,]*(?:\.\d+)?|[\p{L}\p{M}']+/gu;
+const RX = /\d(?:[\d,]*\d)?(?:\.\d+)?|[\p{L}\p{M}']+/gu;
 
 export function extractAmounts(clause: string): number[] {
   return amountTokens(clause).map((x) => x.paise);
@@ -249,7 +249,7 @@ export function unsafeAmount(text: string): boolean {
       text,
     ) ||
     amounts.some((x) => !Number.isSafeInteger(x.paise)) ||
-    [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].some(([n]) => {
+    [...text.matchAll(/\d(?:[\d,]*\d)?(?:\.\d+)?/g)].some(([n]) => {
       const [whole, fraction] = n.split(".");
       return (
         (fraction?.length ?? 0) > 2 ||

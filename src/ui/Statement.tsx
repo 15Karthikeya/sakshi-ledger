@@ -229,9 +229,13 @@ export default function Statement({
             >
               {t(playback.speaking ? "Stop speech" : "Hear explanation")}
             </button>
-            {playback.failed && (
+            {(playback.failed || playback.consentRequired) && (
               <p role="alert" className="error-note">
-                {t("Speech unavailable")}
+                {t(
+                  playback.consentRequired
+                    ? "Readback permission"
+                    : "Speech unavailable",
+                )}
               </p>
             )}
             <button

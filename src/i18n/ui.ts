@@ -2,6 +2,19 @@ import type { Lang } from "../domain/types";
 
 // Visible controls and recovery messages share the same language as spoken replies.
 const text = {
+  "Readback permission": [
+    "వినడానికి Speak → సెట్టింగ్‌లలో క్లౌడ్ రీడ్‌బ్యాక్ అనుమతించండి. పేర్లు, వేతనాలు వాయిస్ సేవకు వెళ్ళవచ్చు.",
+    "सुनने के लिए Speak → सेटिंग में क्लाउड रीडबैक की अनुमति दें। नाम और मज़दूरी वॉइस सेवा को भेजे जा सकते हैं।",
+  ],
+  "Try browser voice": ["బ్రౌజర్ వాయిస్ ప్రయత్నించండి", "ब्राउज़र वॉइस आज़माएँ"],
+  "Allow cloud readback": [
+    "క్లౌడ్‌లో జవాబులు చదవడానికి అనుమతించండి",
+    "क्लाउड में जवाब पढ़ने की अनुमति दें",
+  ],
+  "Cloud readback privacy": [
+    "ఆపితే జవాబులు తెరపై మాత్రమే కనిపిస్తాయి. అనుమతిస్తే పేర్లు, వేతన మొత్తాలతో సహా జవాబులు Sarvam లేదా బ్రౌజర్ వాయిస్ సేవకు వెళ్తాయి. ఎప్పుడైనా ఆపవచ్చు.",
+    "बंद होने पर जवाब केवल स्क्रीन पर दिखेंगे। अनुमति देने पर नाम और मज़दूरी सहित जवाब Sarvam या ब्राउज़र वॉइस सेवा को भेजे जाते हैं। कभी भी बंद कर सकते हैं।",
+  ],
   Language: ["భాష", "भाषा"],
   Settings: ["సెట్టింగ్‌లు", "सेटिंग"],
   From: ["నుంచి", "से"],
@@ -183,6 +196,10 @@ const text = {
 } as const;
 export type UIKey = keyof typeof text;
 const english: Partial<Record<UIKey, string>> = {
+  "Readback permission":
+    "To hear this, enable Allow cloud readback in Speak → Settings. Names and wage amounts may be sent to the voice service.",
+  "Cloud readback privacy":
+    "Off by default: replies appear on screen. When enabled, replies including employer names and wage amounts may be sent to Sarvam or your browser's voice service. Turn off anytime to stop playback and future requests.",
   "Share error": "Could not open WhatsApp. Allow popups or save a PDF instead.",
   "Mic busy":
     "The previous microphone request is still pending. Finish its permission prompt, then try again.",

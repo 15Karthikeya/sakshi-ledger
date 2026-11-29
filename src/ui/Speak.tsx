@@ -8,7 +8,7 @@ import { IndexedDbRepository } from "../storage/repository";
 import type { Tab } from "./App";
 import { PRACTICE, type Mode } from "./session";
 import type { Shared } from "./shared";
-import { microphoneLease } from "./voice";
+import { cloudReadbackAllowed, microphoneLease } from "./voice";
 import { VoiceConsent } from "./VoiceConsent";
 
 interface Props extends Shared {
@@ -30,7 +30,9 @@ export default function Speak(p: Props) {
   const [busy, setBusy] = useState(false);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState("");
-  const [consent, setConsent] = useState(false);
+  const [consent, setConsent] = useState<number | null>(null);
+  const [fallback, setFallback] = useState<number | null>(null);
+  const [cloudReadback, setCloudReadback] = useState(cloudReadbackAllowed);
   const [meterVisible, setMeterVisible] = useState(false);
   const meterRef = useRef<HTMLDivElement>(null);
   const speechToken = useRef(0),
@@ -57,7 +59,8 @@ export default function Speak(p: Props) {
     setStage("idle");
     setSpeaking(false);
     setError("");
-    setConsent(false);
+    setConsent(null);
+    setFallback(null);
     return () => {
       token.current++;
       speechToken.current++;
@@ -164,24 +167,29 @@ export default function Speak(p: Props) {
     }
   }
 
-  async function listen(approved = false) {
+  async function listen(approved = false, providerIndex = 0) {
     if (processing.current) return;
     if (capture.current) {
       kit.stt.forEach((s) => s.stop());
       return;
     }
+    const providerName = kit.stt[providerIndex]?.name;
+    if (!providerName) {
+      setError(t("Mic unavailable"));
+      return;
+    }
     let permitted = approved;
     try {
       permitted ||=
-        localStorage.getItem("sakshi.micConsent") ===
-        (p.sarvam ? "cloud" : "browser");
+        localStorage.getItem("sakshi.micConsent." + providerName) === "on";
     } catch {
       /* consent still works for this turn */
     }
     if (!permitted) {
-      setConsent(true);
+      setConsent(providerIndex);
       return;
     }
+    setFallback(null);
     const request = microphoneLease.acquire();
     if (!request) {
       setError(t("Mic busy"));
@@ -202,7 +210,7 @@ export default function Speak(p: Props) {
     if (!session.controller.hasDraft()) metrics.mark("task");
     let lastError: unknown;
     try {
-      for (const provider of kit.stt) {
+      for (const provider of kit.stt.slice(providerIndex, providerIndex + 1)) {
         if (!owns()) return;
         setStage("permission");
         setMeterVisible(false);
@@ -265,6 +273,7 @@ export default function Speak(p: Props) {
       }
       if (owns()) {
         metrics.outcome("capture_failed");
+        if (kit.stt[providerIndex + 1]) setFallback(providerIndex + 1);
         session.controller.endListening();
         setError(
           t(
@@ -301,6 +310,10 @@ export default function Speak(p: Props) {
       session.controller.cancel();
       try {
         localStorage.removeItem("sakshi.micConsent");
+        localStorage.removeItem("sakshi.micConsent.sarvam");
+        localStorage.removeItem("sakshi.micConsent.browser");
+        localStorage.removeItem("sakshi.cloudReadback");
+        setCloudReadback(false);
       } catch {
         /* optional preference */
       }
@@ -454,6 +467,14 @@ export default function Speak(p: Props) {
         <p role="alert" className="error-note mt-4">
           {error}
         </p>
+      )}
+      {fallback !== null && stage === "idle" && (
+        <button
+          className="secondary-button mt-3"
+          onClick={() => setConsent(fallback)}
+        >
+          {t("Try browser voice")}
+        </button>
       )}
       {heard && (
         <p className="mt-4 break-words text-sm text-ink/80">
@@ -639,6 +660,28 @@ export default function Speak(p: Props) {
           <p className="text-sm">
             {t(p.sarvam ? "Cloud privacy" : "Browser privacy")}
           </p>
+          <label className="flex items-start gap-3 text-sm">
+            <input
+              type="checkbox"
+              checked={cloudReadback}
+              onChange={(e) => {
+                stopSpeech();
+                try {
+                  localStorage.setItem(
+                    "sakshi.cloudReadback",
+                    e.target.checked ? "on" : "off",
+                  );
+                } catch {
+                  /* remain denied if preference cannot be stored */
+                }
+                setCloudReadback(cloudReadbackAllowed());
+              }}
+            />
+            <span>
+              {t("Allow cloud readback")}
+              <small className="block">{t("Cloud readback privacy")}</small>
+            </span>
+          </label>
           <p className="text-sm">{t("Local records")}</p>
           <details>
             <summary>{t("Voice timings")}</summary>
@@ -667,22 +710,22 @@ export default function Speak(p: Props) {
           )}
         </div>
       </details>
-      {consent && (
+      {consent !== null && (
         <VoiceConsent
           lang={lang}
-          cloud={p.sarvam}
-          close={() => setConsent(false)}
+          cloud={kit.stt[consent]?.name === "sarvam"}
+          close={() => setConsent(null)}
           allow={() => {
             try {
               localStorage.setItem(
-                "sakshi.micConsent",
-                p.sarvam ? "cloud" : "browser",
+                "sakshi.micConsent." + kit.stt[consent]?.name,
+                "on",
               );
             } catch {
               /* consent applies to this turn */
             }
-            setConsent(false);
-            void listen(true);
+            setConsent(null);
+            void listen(true, consent);
           }}
         />
       )}

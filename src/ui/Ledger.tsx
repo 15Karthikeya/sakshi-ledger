@@ -158,9 +158,13 @@ export default function Ledger({
           {error}
         </p>
       )}
-      {playback.failed && (
+      {(playback.failed || playback.consentRequired) && (
         <p role="alert" className="error-note">
-          {t("Speech unavailable")}
+          {t(
+            playback.consentRequired
+              ? "Readback permission"
+              : "Speech unavailable",
+          )}
         </p>
       )}
       <ul className="space-y-4">

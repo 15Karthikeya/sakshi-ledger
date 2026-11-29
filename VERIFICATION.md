@@ -7,9 +7,9 @@ was compared with the local employment voice app, Voice-Starter main, and the
 supplied masterclass transcript. UI UX Pro Max guided focus handling, touch
 controls, recovery feedback, typography and mobile content priority.
 
-- Unit and storage regressions: 96 passing tests across seven suites.
+- Unit and storage regressions: 106 passing tests across eight suites.
 - Production build: TypeScript, Vite and compiled Express successful.
-- Browser regressions: ten passing in local headless Chromium against the
+- Browser regressions: thirteen passing in local headless Chromium against the
   production build, using real IndexedDB and Web Locks.
 - Browser coverage: compound amount entry, unsafe correction, payment, reload,
   statement consistency, cross-tab refresh and duplicate prevention, isolated
@@ -22,6 +22,13 @@ controls, recovery feedback, typography and mobile content priority.
 - Speech synthesis/recognition events in browser tests are controlled mocks.
   No real provider credentials or audio were used. No recognition accuracy or
   measured physical latency reduction is claimed.
+
+PR review regressions additionally cover comma-separated spoken amounts, different-amount
+same-day decisions, selecting a correction from multiple records, partial duplicate
+drafts, ambiguous correction confirmation invalidation, consent-gated readback,
+provider-switch consent, missing-script 404s, rejected HTML asset caching, and atomic
+employer edits versus clearing without Web Locks. Failed asset validation leaves
+the complete cached offline shell unchanged.
 
 Financial protections now include compound-number interpretation, conservative
 rejection of unsupported amount syntax, invalid-correction confirmation blocking,

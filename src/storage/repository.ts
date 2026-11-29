@@ -34,6 +34,12 @@ export class MemoryRepository implements LedgerRepository {
     this.txs = [];
     this.emps = [];
   }
+  async updateEmployer(id: string, update: (current: Employer) => Employer) {
+    const current = this.emps.find((e) => e.id === id);
+    if (!current) throw new Error("Employer not found");
+    const next = update(current);
+    this.emps = this.emps.map((e) => (e.id === id ? next : e));
+  }
 }
 
 /** IndexedDB repo: persists across reloads and works offline. Atomic add via a single readwrite transaction. */
@@ -122,6 +128,29 @@ export class IndexedDbRepository implements LedgerRepository {
       };
       t.onerror = () => rej(t.error);
       t.onabort = () => rej(t.error);
+    });
+  }
+  async updateEmployer(id: string, update: (current: Employer) => Employer) {
+    const db = await this.db();
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("employers", "readwrite");
+      const store = tx.objectStore("employers");
+      let error: unknown;
+      const read = store.get(id);
+      read.onsuccess = () => {
+        try {
+          if (!read.result) throw new Error("Employer not found");
+          store.put(update(read.result));
+        } catch (e) {
+          error = e;
+          tx.abort();
+        }
+      };
+      tx.oncomplete = () => {
+        recordsChanged();
+        resolve();
+      };
+      tx.onabort = tx.onerror = () => reject(error ?? tx.error);
     });
   }
   async clearAll() {

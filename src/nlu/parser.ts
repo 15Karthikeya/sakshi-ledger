@@ -112,7 +112,6 @@ export function classifyDuplicate(
       "అదే",
       "वही",
       "duplicate",
-      "yes",
     ])
   )
     return "SAME";
@@ -120,7 +119,9 @@ export function classifyDuplicate(
 }
 
 function extractFields(t: string, ctx: ParseContext) {
-  const clauses = splitClauses(normaliseAmounts(t))
+  const clauses = t
+    .split(/,(?!\d)|[;।\n]|\.\s/)
+    .flatMap((clause) => splitClauses(normaliseAmounts(clause)))
     .map((c) => c.trim())
     .filter(Boolean);
   let earned: number | undefined,

@@ -188,6 +188,10 @@ test("simultaneous confirmations across tabs prompt for duplicates before a seco
   await expect(second.getByLabel("Type your entry")).toBeVisible();
   await command(page, "Sharma ji 600 ka kaam kiya");
   await command(second, "Sharma ji 600 ka kaam kiya");
+  await command(page, "yes");
+  await command(second, "yes");
+  await command(page, "another");
+  await command(second, "another");
   await Promise.all([
     page.getByRole("button", { name: "Yes, save" }).click(),
     second.getByRole("button", { name: "Yes, save" }).click(),
@@ -346,4 +350,114 @@ test("a late spoken yes after leaving Speak cannot save the old draft", async ({
     recognition.onend();
   });
   await expect(page.locator(".balance-display")).toHaveText("₹550");
+});
+
+test("cloud readback requires explicit opt-in for typed replies and can be revoked", async ({
+  page,
+}) => {
+  let requests = 0;
+  await page.route("**/api/health", (route) =>
+    route.fulfill({ json: { sarvam: true } }),
+  );
+  await page.route("**/api/tts", (route) => {
+    requests++;
+    return route.fulfill({ status: 503, json: { error: "test fallback" } });
+  });
+  await english(page);
+  await addWork(page);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(requests).toBe(0);
+  await page.getByText("Settings", { exact: true }).click();
+  const optin = page.getByRole("checkbox", {
+    name: "Allow cloud readback",
+    exact: false,
+  });
+  await expect(optin).not.toBeChecked();
+  await optin.check();
+  await command(page, "Sharma balance");
+  await expect.poll(() => requests).toBeGreaterThan(0);
+  await expect(
+    page.getByRole("button", { name: "Tap and speak", exact: true }),
+  ).toBeVisible();
+  await optin.uncheck();
+  const previous = requests;
+  await command(page, "Sharma balance");
+  await expect(
+    page.getByRole("button", { name: "Tap and speak", exact: true }),
+  ).toBeVisible();
+  expect(requests).toBe(previous);
+  await page.getByRole("button", { name: "Ledger", exact: true }).click();
+  await page.locator(".ledger-card > button").click();
+  await page
+    .getByRole("button", { name: "Hear explanation", exact: true })
+    .click();
+  await expect(page.getByRole("alert")).toContainText(
+    "enable Allow cloud readback",
+  );
+  expect(requests).toBe(previous);
+});
+
+test("microphone provider failure offers fallback but waits for separate consent", async ({
+  page,
+}) => {
+  await page.route("**/api/health", (route) =>
+    route.fulfill({ json: { sarvam: true } }),
+  );
+  await page.addInitScript(() => {
+    (window as any).browserStarts = 0;
+    class Recognition {
+      onerror?: (event: { error: string }) => void;
+      start() {
+        (window as any).browserStarts++;
+        queueMicrotask(() => this.onerror?.({ error: "no-speech" }));
+      }
+      abort() {}
+      stop() {}
+    }
+    Object.defineProperty(window, "SpeechRecognition", { value: Recognition });
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      value: async () => {
+        throw new DOMException("test capture failure", "NotReadableError");
+      },
+    });
+  });
+  await english(page);
+  // Wait for the cloud provider health selection, not just the initial screen.
+  await page.getByText("Settings", { exact: true }).click();
+  await expect(
+    page.getByText("Audio is sent to a cloud service", { exact: false }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Tap and speak", exact: true })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Allow", exact: true })
+    .click();
+  const fallback = page.getByRole("button", {
+    name: "Try browser voice",
+    exact: true,
+  });
+  await expect(fallback).toBeVisible();
+  expect(await page.evaluate(() => (window as any).browserStarts)).toBe(0);
+  await fallback.click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "Browser speech may use",
+  );
+  expect(await page.evaluate(() => (window as any).browserStarts)).toBe(0);
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Allow", exact: true })
+    .click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).browserStarts))
+    .toBe(1);
+});
+
+test("missing JavaScript returns 404 instead of the SPA shell", async ({
+  request,
+}) => {
+  const response = await request.get("/assets/missing-build.js");
+  expect(response.status()).toBe(404);
+  expect(await response.text()).not.toContain("<html");
 });

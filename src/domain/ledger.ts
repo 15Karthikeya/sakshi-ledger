@@ -7,6 +7,10 @@ export interface LedgerRepository {
   addTransactions(txs: Transaction[]): Promise<"ADDED" | "DUPLICATE">;
   listEmployers(): Promise<Employer[]>;
   saveEmployer(e: Employer): Promise<void>;
+  updateEmployer(
+    id: string,
+    update: (current: Employer) => Employer,
+  ): Promise<void>;
   clearAll(): Promise<void>;
 }
 

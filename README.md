@@ -41,7 +41,7 @@ Open http://localhost:8787. Build output lives in `dist/` and `dist-server/`. A 
 
 1. **Speak or type.** Tap the microphone or submit a typed command. Sarvam receives a short clip through Express when live voice is configured. Browser speech is available on supported devices in zero-key mode.
 2. **Review.** The deterministic parser extracts the employer, work, amounts and date. Sakshi asks short questions when it needs more information. A combined command previews earnings and payments separately, with the net change.
-3. **Confirm.** Say a confirmation or use **Yes, save** after reviewing the draft. Changes return the conversation to review. A similar transaction triggers a duplicate question before a repeat entry can be saved.
+3. **Confirm.** Say a confirmation or use **Yes, save** after reviewing the draft. Changes return the conversation to review. Any active entry for the same employer, date and kind triggers an explicit add/correct/same question, even if its amount differs. Bare yes cannot choose. Corrections select one existing record and read back old and new amounts before a fresh confirmation. Skipping one duplicate part keeps the other part for review.
 4. **Save.** A single IndexedDB write adds the confirmed rows. Command IDs make retries idempotent. Browsers with Web Locks also serialize duplicate checks across tabs. Corrections add a reversal and replacement, preserving the original.
 5. **Review and share.** Ledger shows each employer's history and balance. Statement shows entries, opening and closing balances, period totals and the worker-maintained-record notice. WhatsApp opens a draft for the selected employer. The PDF action opens the browser print dialog.
 
@@ -105,3 +105,11 @@ Records remain local to the browser and origin. PDFs are human-readable copies,
 not restorable notebook backups. Switching domains does not move records.
 
 See [VERIFICATION.md](VERIFICATION.md) for current evidence and device checks.
+
+
+Voice privacy: spoken readback is off by default across Speak, Ledger and Statement.
+Enable **Allow cloud readback** under **Speak > Settings** to permit replies
+(including employer names and amounts) to be sent to Sarvam or the browser voice
+service. Turning it off interrupts playback and blocks subsequent speech requests.
+Microphone consent is specific to the selected provider. If capture fails, switching
+to browser recognition requires a separate consent dialog; typing stays available.

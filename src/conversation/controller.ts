@@ -1,3 +1,6 @@
+import { ui } from "../i18n/ui";
+import { formatINR } from "../domain/money";
+import { norm } from "../nlu/text";
 import { addDays } from "../domain/dates";
 import { columnsOf, indexById, summarize } from "../domain/ledger";
 import type { LedgerService } from "../domain/ledgerService";
@@ -41,7 +44,8 @@ interface Draft {
   work?: string;
   date: string;
   needsDate?: boolean;
-  dupChecked: boolean;
+  reviewedIds?: string[];
+  corrections?: Transaction[];
   reverseIds?: string[];
   version: number;
 }
@@ -53,7 +57,8 @@ type Pending =
   | { type: "AMOUNT_KIND" }
   | { type: "AMOUNT" }
   | { type: "WHAT_CHANGE" }
-  | { type: "DUPLICATE"; ids: string[] };
+  | { type: "DUPLICATE"; records: Transaction[] }
+  | { type: "PICK_RECORD"; records: Transaction[] };
 
 export interface DraftView {
   employerName?: string;
@@ -133,7 +138,8 @@ export class ConversationController {
       p = this.pending;
     this.phase = p ? "CLARIFYING" : "CONFIRMING";
     this.confirmationOfferedAt = this.time();
-    if (!p) return this.reply(m.confirm(this.facts()));
+    if (!p)
+      return this.reply(this.correctionReadback() + m.confirm(this.facts()));
     return this.reply(this.pendingPrompt(p));
   }
   private pendingPrompt(p: Pending): string {
@@ -155,7 +161,9 @@ export class ConversationController {
       case "WHAT_CHANGE":
         return m.askChange();
       case "DUPLICATE":
-        return m.duplicate(this.dupAmount(), d.employer!.name, d.date);
+        return this.existingPrompt(p.records);
+      case "PICK_RECORD":
+        return this.recordPrompt(p.records);
     }
   }
   /** Only genuinely short questions get the faster speech endpoint. */
@@ -261,7 +269,6 @@ export class ConversationController {
       work: p.work,
       date: p.date ?? this.today(),
       needsDate: p.ambiguousDate,
-      dupChecked: false,
       version: 1,
     };
     return this.applyEmployer(p.employer);
@@ -320,7 +327,7 @@ export class ConversationController {
     }
     this.phase = "CONFIRMING";
     this.confirmationOfferedAt = this.time();
-    return this.reply(m.confirm(this.facts()));
+    return this.reply(this.correctionReadback() + m.confirm(this.facts()));
   }
 
   private facts(): DraftFacts {
@@ -393,28 +400,54 @@ export class ConversationController {
         if (p.intent !== "CORRECT") return this.reply(m.askChange());
         return this.applyCorrection(p);
       case "DUPLICATE": {
-        const c = classifyDuplicate(raw);
-        if (c === "SAME") {
-          this.draft = null;
+        const choice = classifyDuplicate(raw);
+        if (choice === "SAME") {
+          const field =
+            pend.records[0].type === "WORK_LOGGED"
+              ? "earnedPaise"
+              : "paidPaise";
+          d[field] = undefined;
+          d.reviewedIds = [
+            ...(d.reviewedIds ?? []),
+            ...pend.records.map((r) => r.id),
+          ];
           this.pending = null;
-          this.phase = "IDLE";
-          return this.reply(m.dupSkipped());
+          if (d.earnedPaise === undefined && d.paidPaise === undefined)
+            return this.cancel();
+          return this.advance();
         }
-        if (c === "ANOTHER") {
-          d.dupChecked = true;
-          this.pending = null;
-          return this.commit();
-        }
-        if (c === "CORRECT") {
-          d.dupChecked = true;
-          d.reverseIds = [pend.ids[0]];
-          d.version++;
+        if (choice === "ANOTHER") {
+          d.reviewedIds = [
+            ...(d.reviewedIds ?? []),
+            ...pend.records.map((r) => r.id),
+          ];
           this.pending = null;
           return this.advance();
         }
-        return this.reply(
-          m.duplicate(this.dupAmount(), d.employer!.name, d.date),
+        if (choice === "CORRECT") {
+          if (pend.records.length === 1)
+            return this.chooseCorrection(pend.records[0], pend.records);
+          this.pending = { type: "PICK_RECORD", records: pend.records };
+          this.phase = "CLARIFYING";
+          return this.reply(this.recordPrompt(pend.records));
+        }
+        this.phase = "CLARIFYING";
+        return this.reply(this.existingPrompt(pend.records));
+      }
+      case "PICK_RECORD": {
+        const input = norm(raw).replace(/[.!?]+$/, "");
+        const ordinal = ["first", "second", "third", "fourth", "fifth"].indexOf(
+          input,
         );
+        const index = /^\d+$/.test(input)
+          ? Number(input) - 1
+          : ordinal >= 0
+            ? ordinal
+            : (p.neutralPaise ?? 0) / 100 - 1;
+        const selected = pend.records[index];
+        if (selected) return this.chooseCorrection(selected, pend.records);
+        this.phase = "CLARIFYING";
+        return this.reply(this.recordPrompt(pend.records));
       }
     }
   }
@@ -428,7 +461,9 @@ export class ConversationController {
       case "CANCEL":
         return this.cancel();
       case "REPEAT":
-        return this.reply(this.m().confirm(this.facts()));
+        return this.reply(
+          this.correctionReadback() + this.m().confirm(this.facts()),
+        );
       case "CORRECT":
         return this.applyCorrection(p);
       default:
@@ -439,7 +474,12 @@ export class ConversationController {
   /** Every correction bumps the version and re-asks: an earlier "yes" can never carry over. */
   private async applyCorrection(p: Parsed): Promise<Reply> {
     const d = this.draft!;
-    if (p.extraAmounts) return this.reply(this.m().extra());
+    if (p.extraAmounts) {
+      this.pending = { type: "WHAT_CHANGE" };
+      this.phase = "CLARIFYING";
+      this.confirmationOfferedAt = 0;
+      return this.reply(this.m().extra());
+    }
     let changed = false;
     if (p.earnedPaise !== undefined) {
       d.earnedPaise = p.earnedPaise;
@@ -471,7 +511,8 @@ export class ConversationController {
       changed = true;
     }
     d.version++;
-    d.dupChecked = false;
+    d.reviewedIds = [];
+    d.corrections = [];
     d.reverseIds = undefined;
     if (p.employer.status !== "none") {
       if (p.employer.status === "match") d.employer = p.employer.employer;
@@ -489,9 +530,53 @@ export class ConversationController {
     return this.advance();
   }
 
-  private dupAmount() {
+  private existingPrompt(records: Transaction[]): string {
+    const lang = this.d.getLang(),
+      t = ui(lang),
+      d = this.draft!;
+    const list = records
+      .map((r, i) => `${i + 1}: ${formatINR(r.amountPaise)}`)
+      .join("; ");
+    const kind = t(records[0].type === "WORK_LOGGED" ? "Earned" : "Received");
+    const question =
+      lang === "te-IN"
+        ? "కొత్త నమోదు కోసం another, సవరించడానికి correct, ఇదే నమోదు అయితే same, లేదా cancel చెప్పండి. yes సరిపోదు."
+        : lang === "hi-IN"
+          ? "नई प्रविष्टि के लिए another, सुधार के लिए correct, यही पुरानी हो तो same, या cancel कहें। yes से चयन नहीं होगा।"
+          : "Say another to add, correct to replace a record, same to skip this part, or cancel. A yes does not select an option.";
+    return `${d.employer!.name}, ${d.date}. ${kind}: ${list}. ${question}`;
+  }
+  private recordPrompt(records: Transaction[]): string {
+    const lang = this.d.getLang();
+    const prompt =
+      lang === "te-IN"
+        ? "సవరించాల్సిన నమోదు సంఖ్య చెప్పండి లేదా టైప్ చేయండి:"
+        : lang === "hi-IN"
+          ? "सुधारने वाली प्रविष्टि की संख्या बोलें या लिखें:"
+          : "Say or type the number of the record to correct:";
+    return `${prompt} ${records.map((r, i) => `${i + 1}: ${formatINR(r.amountPaise)} (${r.createdAt})`).join("; ")}`;
+  }
+  private chooseCorrection(
+    record: Transaction,
+    records: Transaction[],
+  ): Promise<Reply> {
     const d = this.draft!;
-    return d.earnedPaise ?? d.paidPaise ?? 0;
+    d.reverseIds = [...(d.reverseIds ?? []), record.id];
+    d.corrections = [...(d.corrections ?? []), record];
+    d.reviewedIds = [...(d.reviewedIds ?? []), ...records.map((r) => r.id)];
+    this.pending = null;
+    d.version++;
+    return this.advance();
+  }
+  private correctionReadback(): string {
+    const d = this.draft!,
+      t = ui(this.d.getLang());
+    return (d.corrections ?? [])
+      .map(
+        (r) =>
+          `${t("Correction")}: ${t(r.type === "WORK_LOGGED" ? "Earned" : "Received")} ${formatINR(r.amountPaise)} → ${formatINR((r.type === "WORK_LOGGED" ? d.earnedPaise : d.paidPaise) ?? 0)}. `,
+      )
+      .join("");
   }
 
   private commit(): Promise<Reply> {
@@ -504,32 +589,26 @@ export class ConversationController {
     if (this.time() - this.confirmationOfferedAt > 120000)
       return this.advance(); // re-read stale drafts before accepting a new yes
     if (!d.employer) return this.advance();
-    if (!d.dupChecked) {
-      const dups: Transaction[] = [];
-      if (d.earnedPaise !== undefined)
-        dups.push(
-          ...(await this.d.ledger.findDuplicates({
-            employerId: d.employer.id,
-            type: "WORK_LOGGED",
-            amountPaise: d.earnedPaise,
-            effectiveDate: d.date,
-          })),
-        );
-      if (d.paidPaise !== undefined)
-        dups.push(
-          ...(await this.d.ledger.findDuplicates({
-            employerId: d.employer.id,
-            type: "PAYMENT_RECEIVED",
-            amountPaise: d.paidPaise,
-            effectiveDate: d.date,
-          })),
-        );
-      if (dups.length) {
-        this.pending = { type: "DUPLICATE", ids: dups.map((t) => t.id) };
+    const all = await this.d.ledger.transactions();
+    const reversed = new Set(
+      all.filter((r) => r.type === "REVERSAL").map((r) => r.correctsId),
+    );
+    // Each part of a combined command gets an independent explicit decision.
+    for (const type of ["WORK_LOGGED", "PAYMENT_RECEIVED"] as const) {
+      const amount = type === "WORK_LOGGED" ? d.earnedPaise : d.paidPaise;
+      if (amount === undefined) continue;
+      const records = all.filter(
+        (r) =>
+          r.employerId === d.employer!.id &&
+          r.effectiveDate === d.date &&
+          r.type === type &&
+          !reversed.has(r.id) &&
+          !d.reviewedIds?.includes(r.id),
+      );
+      if (records.length) {
+        this.pending = { type: "DUPLICATE", records };
         this.phase = "CLARIFYING";
-        return this.reply(
-          m.duplicate(dups[0].amountPaise, d.employer.name, d.date),
-        );
+        return this.reply(this.existingPrompt(records));
       }
     }
     this.phase = "SAVING";

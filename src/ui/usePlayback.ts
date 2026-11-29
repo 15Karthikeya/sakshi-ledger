@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { Lang } from "../domain/types";
 import type { VoiceKit } from "./voice";
+import { cloudReadbackAllowed } from "./voice";
 
 export function usePlayback(kit: VoiceKit, lang: Lang, context: string) {
   const [speaking, setSpeaking] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [consentRequired, setConsentRequired] = useState(false);
   const turn = useRef(0);
   const stop = () => {
     turn.current++;
@@ -14,6 +16,7 @@ export function usePlayback(kit: VoiceKit, lang: Lang, context: string) {
   useEffect(() => {
     stop();
     setFailed(false);
+    setConsentRequired(false);
     const hidden = () => {
       if (document.hidden) stop();
     };
@@ -25,6 +28,11 @@ export function usePlayback(kit: VoiceKit, lang: Lang, context: string) {
     };
   }, [kit, lang, context]);
   async function speak(text: string) {
+    if (!cloudReadbackAllowed()) {
+      setConsentRequired(true);
+      return;
+    }
+    setConsentRequired(false);
     const current = ++turn.current;
     setSpeaking(true);
     setFailed(false);
@@ -36,5 +44,5 @@ export function usePlayback(kit: VoiceKit, lang: Lang, context: string) {
       if (turn.current === current) setSpeaking(false);
     }
   }
-  return { speaking, failed, speak, stop };
+  return { speaking, failed, consentRequired, speak, stop };
 }
