@@ -10,18 +10,15 @@ export function liveVoiceAvailable(env: NodeJS.ProcessEnv = process.env) {
   return (
     env.NODE_ENV === "development" &&
     env.LIVEKIT_ENABLED === "true" &&
-    !!(
-      env.LIVEKIT_URL &&
-      env.LIVEKIT_API_KEY &&
-      env.LIVEKIT_API_SECRET &&
-      env.SARVAM_API_KEY
-    )
+    !!(env.LIVEKIT_URL && env.LIVEKIT_API_KEY && env.LIVEKIT_API_SECRET)
   );
 }
 /** Local-development issuer only; public deployment needs authenticated identity. */
 export async function issueVoiceSession(
   lang: string,
   env: NodeJS.ProcessEnv = process.env,
+  audio = true,
+  textOnly = false,
 ) {
   if (!liveVoiceAvailable(env)) throw new Error("Live voice unavailable");
   if (!["te-IN", "hi-IN", "en-IN"].includes(lang))
@@ -37,15 +34,15 @@ export async function issueVoiceSession(
     roomJoin: true,
     room,
     canSubscribe: true,
-    canPublish: true,
+    canPublish: !textOnly,
     canPublishData: true,
-    canPublishSources: [TrackSource.MICROPHONE],
+    canPublishSources: textOnly ? [] : [TrackSource.MICROPHONE],
   });
   token.roomConfig = new RoomConfiguration({
     agents: [
       new RoomAgentDispatch({
         agentName: "sakshi-voice",
-        metadata: JSON.stringify({ identity, lang }),
+        metadata: JSON.stringify({ identity, lang, audio, textOnly }),
       }),
     ],
     emptyTimeout: 60,

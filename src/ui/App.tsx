@@ -77,19 +77,14 @@ export default function App() {
   langRef.current = lang;
 
   const session = useMemo(
-    () =>
-      createSession(
-        mode,
-        () => langRef.current,
-        () => modelAvailable.current,
-      ),
+    () => createSession(mode, () => langRef.current),
     [mode],
   );
   useEffect(() => setMessages([]), [session]);
   const currentSession = useRef(session),
     refreshId = useRef(0);
   currentSession.current = session;
-  const kit = useMemo(() => createVoiceKit(sarvam), [sarvam]);
+  const kit = useMemo(() => createVoiceKit(livekit), [livekit]);
   const metrics = useMemo(() => new VoiceMetricsCollector(), []);
 
   const refresh = useCallback(async () => {

@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "name": "sarvam_realtime",
+  "categories": {
+    "stt": {
+      "adapter": "sarvam_realtime",
+      "api_key_env": "SARVAM_API_KEY",
+      "default_model": "saaras:v3-realtime",
+      "capabilities": {
+        "streaming": true,
+        "interim_transcription": true,
+        "turn_detection": false,
+        "multilingual": true,
+        "cancellation": true,
+        "tool_calling": null
+      },
+      "models": {
+        "saaras:v3-realtime": {
+          "capabilities": {
+            "streaming": true,
+            "interim_transcription": true,
+            "turn_detection": false,
+            "multilingual": true,
+            "cancellation": true,
+            "tool_calling": null
+          },
+          "languages": [
+            "te-IN",
+            "hi-IN",
+            "en-IN"
+          ]
+        }
+      },
+      "docs": "https://docs.livekit.io/agents/models/stt/sarvam/"
+    }
+  }
+}

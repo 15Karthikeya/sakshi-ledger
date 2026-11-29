@@ -1,3 +1,4 @@
+import { commandToParsed } from "../nlu/commandAdapter";
 import { queryLedger } from "../domain/queries";
 import type { LedgerQuery } from "../nlu/queries";
 import { ui } from "../i18n/ui";
@@ -24,6 +25,8 @@ import {
   classifyKind,
   type IntentResolver,
   type Parsed,
+  type ParseContext,
+  parseUtterance,
 } from "../nlu/parser";
 
 export type Phase =
@@ -189,7 +192,70 @@ export class ConversationController {
     return this.reply(this.m().cancelled());
   }
 
-  async handle(text: string, signal?: AbortSignal): Promise<Reply> {
+  private context(employers: Employer[], signal?: AbortSignal): ParseContext {
+    return {
+      employers,
+      query: this.lastQuery,
+      today: this.today(),
+      hasDraft: this.hasDraft(),
+      lang: this.d.getLang(),
+      pending: this.pending?.type,
+      draft: this.draft
+        ? {
+            employerId: this.draft.employer?.id,
+            earnedPaise: this.draft.earnedPaise,
+            paidPaise: this.draft.paidPaise,
+            date: this.draft.date,
+            version: this.draft.version,
+          }
+        : undefined,
+      signal,
+    };
+  }
+  async conversationContext() {
+    const context = this.context(await this.d.ledger.employers());
+    return { ...context, pending: this.pending?.type, phase: this.phase };
+  }
+  invalidateConfirmation() {
+    if (this.draft) {
+      this.pending = { type: "WHAT_CHANGE" };
+      this.confirmationOfferedAt = 0;
+      this.phase = "CLARIFYING";
+    }
+  }
+  /** Native model proposals enter the same domain executor, never another parser. */
+  propose(command: unknown, signal?: AbortSignal) {
+    return this.handle("", signal, command);
+  }
+  /** Only actual user input may answer confirmations or select a pending choice. */
+  async preflight(
+    text: string,
+    signal?: AbortSignal,
+  ): Promise<Reply | undefined> {
+    const parsed = parseUtterance(
+      text,
+      this.context(await this.d.ledger.employers(), signal),
+    );
+    const direct = ["CONFIRM", "CANCEL", "REPEAT"].includes(parsed.intent);
+    const selection =
+      this.pending &&
+      ((this.pending.type === "PICK_EMPLOYER" &&
+        parsed.employer.status === "match") ||
+        (this.pending.type === "DUPLICATE" && !!classifyDuplicate(text)) ||
+        (this.pending.type === "PICK_RECORD" &&
+          /^(?:[1-9]|first|second|third|fourth|fifth)$/i.test(text.trim())) ||
+        (this.pending.type === "ADD_EMPLOYER" && (parsed.yes || parsed.no)) ||
+        (this.pending.type === "AMOUNT_KIND" && !!classifyKind(text)));
+    if (direct || selection || parsed.invalidAmount || parsed.negatedPayment)
+      return this.handle(text, signal);
+    return undefined;
+  }
+
+  async handle(
+    text: string,
+    signal?: AbortSignal,
+    proposal?: unknown,
+  ): Promise<Reply> {
     if (this.busy)
       return {
         ignored: true,
@@ -201,24 +267,11 @@ export class ConversationController {
     this.phase = "PROCESSING";
     try {
       const employers = await this.d.ledger.employers();
-      const parsed = await this.d.resolver.resolve(text, {
-        employers,
-        query: this.lastQuery,
-        today: this.today(),
-        hasDraft: this.hasDraft(),
-        lang: this.d.getLang(),
-        pending: this.pending?.type,
-        draft: this.draft
-          ? {
-              employerId: this.draft.employer?.id,
-              earnedPaise: this.draft.earnedPaise,
-              paidPaise: this.draft.paidPaise,
-              date: this.draft.date,
-              version: this.draft.version,
-            }
-          : undefined,
-        signal,
-      });
+      const context = this.context(employers, signal);
+      const parsed =
+        proposal === undefined
+          ? await this.d.resolver.resolve(text, context)
+          : commandToParsed(proposal, "", context);
       signal?.throwIfAborted();
       if (parsed.invalidAmount) {
         // An attempted correction invalidates the previous confirmation offer.
@@ -247,6 +300,28 @@ export class ConversationController {
         }
         return r;
       }
+      if (proposal !== undefined && this.pending) {
+        const pending = this.pending.type;
+        if (
+          ["ADD_EMPLOYER", "PICK_EMPLOYER", "EMPLOYER_NAME"].includes(
+            pending,
+          ) &&
+          parsed.employer.status !== "none"
+        ) {
+          return await this.applyEmployer(parsed.employer);
+        }
+        if (
+          ["AMOUNT", "AMOUNT_KIND", "WHAT_CHANGE"].includes(pending) &&
+          (parsed.earnedPaise !== undefined ||
+            parsed.paidPaise !== undefined ||
+            parsed.neutralPaise !== undefined ||
+            parsed.date ||
+            parsed.employer.status !== "none")
+        ) {
+          this.pending = null;
+          return await this.applyCorrection(parsed);
+        }
+      }
       if (this.pending) return await this.handlePending(parsed, text);
       if (this.draft) return await this.handleDraft(parsed);
       return await this.handleNew(parsed);
@@ -258,6 +333,7 @@ export class ConversationController {
           phase: this.phase,
           expectsAnswer: false,
         };
+      if (proposal !== undefined) this.invalidateConfirmation();
       console.error(e);
       this.phase = "ERROR";
       return this.reply(this.m().error());

@@ -81,8 +81,8 @@ const text = {
     "माइक चालू है। बोलें; रोकने के लिए बातचीत समाप्त करें।",
   ],
   "Live voice privacy": [
-    "ఈ సంభాషణలో మైక్ LiveKit ద్వారా Sarvam కు వెళ్తుంది. పేర్లు, వేతనాలతో సహా జవాబులు చదవడానికి Sarvam కు వెళ్తాయి. క్లౌడ్ అర్థం చేసుకోవడం అనుమతిస్తే టెక్స్ట్ మోడల్‌కూ వెళ్తుంది. సంభాషణ ముగిస్తే మైక్ ఆగుతుంది.",
-    "इस बातचीत में माइक LiveKit के ज़रिए Sarvam को भेजा जाता है। नाम और मज़दूरी सहित जवाब पढ़ने के लिए Sarvam को जाते हैं। क्लाउड समझ की अनुमति हो तो टेक्स्ट मॉडल को भी जाता है। बातचीत समाप्त करने पर माइक बंद होगा।",
+    "ఈ సంభాషణలో మైక్ LiveKit ద్వారా ఎంచుకున్న వాయిస్ సేవలకు వెళ్తుంది. మీ మాటలు, అవసరమైన యజమాని పేర్లు, జీతం వివరాలు AI మోడల్‌కు వెళ్తాయి; జవాబులు వాయిస్ సేవకు వెళ్తాయి. రికార్డులు ఈ పరికరంలోనే ఉంటాయి. ముగిస్తే మైక్ ఆగుతుంది.",
+    "इस बातचीत में माइक LiveKit के ज़रिए चुनी गई वॉइस सेवाओं को भेजा जाता है। आपकी बातें और ज़रूरी नियोक्ता व मज़दूरी विवरण AI मॉडल को, और जवाब वॉइस सेवा को जाते हैं। रिकॉर्ड इस डिवाइस में रहते हैं। समाप्त करने पर माइक बंद होगा.",
   ],
   "Live voice failed": [
     "సంభాషణ కనెక్ట్ కాలేదు. మళ్ళీ ప్రయత్నించండి లేదా టైప్ చేయండి.",
@@ -111,8 +111,8 @@ const text = {
     "क्लाउड में जवाब पढ़ने की अनुमति दें",
   ],
   "Cloud readback privacy": [
-    "ఆపితే జవాబులు తెరపై మాత్రమే కనిపిస్తాయి. అనుమతిస్తే పేర్లు, వేతన మొత్తాలతో సహా జవాబులు Sarvam లేదా బ్రౌజర్ వాయిస్ సేవకు వెళ్తాయి. ఎప్పుడైనా ఆపవచ్చు.",
-    "बंद होने पर जवाब केवल स्क्रीन पर दिखेंगे। अनुमति देने पर नाम और मज़दूरी सहित जवाब Sarvam या ब्राउज़र वॉइस सेवा को भेजे जाते हैं। कभी भी बंद कर सकते हैं।",
+    "ఆపితే జవాబులు తెరపై మాత్రమే కనిపిస్తాయి. అనుమతిస్తే పేర్లు, జీతం మొత్తాలతో సహా జవాబులు ఎంచుకున్న వాయిస్ సేవకు లేదా బ్రౌజర్ వాయిస్ సేవకు వెళ్తాయి. ఎప్పుడైనా ఆపవచ్చు.",
+    "बंद होने पर जवाब केवल स्क्रीन पर दिखेंगे। अनुमति देने पर नाम और मज़दूरी सहित जवाब चुनी गई वॉइस सेवा या ब्राउज़र वॉइस सेवा को जाते हैं। कभी भी बंद कर सकते हैं.",
   ],
   Language: ["భాష", "भाषा"],
   Settings: ["సెట్టింగ్‌లు", "सेटिंग"],
@@ -306,7 +306,7 @@ const english: Partial<Record<UIKey, string>> = {
   "Live voice active":
     "Microphone is on. Speak naturally; end the conversation to stop capture.",
   "Live voice privacy":
-    "For this conversation your microphone streams through LiveKit to Sarvam. Replies, including names and wage amounts, are sent to Sarvam for speech. Text also reaches the model only if cloud understanding is enabled. Ending the conversation stops capture.",
+    "For this conversation your microphone streams through LiveKit to the configured speech services. Your words and relevant employer, draft and wage details reach the AI model; replies reach the speech service. Records remain on this device. Ending the conversation stops capture.",
   "Live voice failed":
     "Could not connect the voice conversation. Retry or type your entry.",
   "Understanding privacy":
@@ -314,7 +314,7 @@ const english: Partial<Record<UIKey, string>> = {
   "Readback permission":
     "To hear this, enable Read replies aloud in Settings. Names and wage amounts may be sent to the voice service.",
   "Cloud readback privacy":
-    "Off by default: replies appear on screen. When enabled, replies including employer names and wage amounts may be sent to Sarvam or your browser's voice service. Turn off anytime to stop playback and future requests.",
+    "Off by default: replies appear on screen. When enabled, replies including employer names and wage amounts may be sent to the configured speech service or your browser's voice service. Turn off anytime to stop playback and future requests.",
   "Share error": "Could not open WhatsApp. Allow popups or save a PDF instead.",
   "Mic busy":
     "The previous microphone request is still pending. Finish its permission prompt, then try again.",

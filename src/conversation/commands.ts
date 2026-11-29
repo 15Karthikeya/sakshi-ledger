@@ -84,26 +84,6 @@ const properties = {
     enum: ["employer", "amount", "kind", "date", "ambiguous", "unsupported"],
   },
 };
-const descriptions: Record<Operation, string> = {
-  prepare_entry:
-    "Propose work earnings, received payment, or both. This only creates a draft for human review.",
-  revise_entry:
-    "Revise only fields changed in the current pending draft. Never commit or approve it.",
-  query_balance:
-    "Read actual balance from the local notebook. Never calculate or invent the answer.",
-  generate_statement: "Open a statement computed by the notebook.",
-  request_clarification:
-    "Preserve the draft and ask about uncertainty or an unsupported request. Never guess amounts or employers.",
-};
-export const commandTools = operations.map((name) => ({
-  type: "function",
-  function: {
-    name,
-    description: descriptions[name],
-    parameters: { type: "object", properties, additionalProperties: false },
-  },
-}));
-
 /** Exact decimal conversion shared by model and local adapters. No float money. */
 export function decimalPaise(value: string): number {
   if (!/^(?:0|[1-9]\d{0,12})(?:\.\d{1,2})?$/.test(value))

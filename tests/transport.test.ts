@@ -17,7 +17,7 @@ describe("voice response deadline", () => {
       "fetch",
       async () => new Response(new ReadableStream({ cancel })),
     );
-    const request = fetchBounded("/api/tts", { timeoutMs: 1000 });
+    const request = fetchBounded("/api/voice-session", { timeoutMs: 1000 });
     const assertion = expect(request).rejects.toMatchObject({
       name: "TimeoutError",
     });
@@ -29,7 +29,7 @@ describe("voice response deadline", () => {
   it("caller cancellation stops body consumption immediately", async () => {
     vi.stubGlobal("fetch", async () => new Response(new ReadableStream()));
     const controller = new AbortController();
-    const request = fetchBounded("/api/stt", { signal: controller.signal });
+    const request = fetchBounded("/api/voice-session", { signal: controller.signal });
     const assertion = expect(request).rejects.toMatchObject({
       name: "AbortError",
     });
@@ -47,7 +47,7 @@ describe("voice response deadline", () => {
       }
       return new Response(new ReadableStream());
     });
-    const result = fetchBounded("/api/stt", { timeoutMs: 1000, retries: 1 });
+    const result = fetchBounded("/api/voice-session", { timeoutMs: 1000, retries: 1 });
     const assertion = expect(result).rejects.toMatchObject({
       name: "TimeoutError",
     });
@@ -59,7 +59,7 @@ describe("voice response deadline", () => {
   it("does not retry quota errors", async () => {
     const fetch = vi.fn(async () => new Response("quota", { status: 429 }));
     vi.stubGlobal("fetch", fetch);
-    expect((await fetchBounded("/api/tts", { retries: 1 })).status).toBe(429);
+    expect((await fetchBounded("/api/voice-session", { retries: 1 })).status).toBe(429);
     expect(fetch).toHaveBeenCalledOnce();
   });
 });

@@ -1,0 +1,216 @@
+﻿import { describe, it, expect, vi } from "vitest";
+import { setup } from "./helpers";
+import { NotebookGateway } from "../src/conversation/notebookGateway";
+const make = () => {
+  const app = setup();
+  const replies: any[] = [];
+  const gateway = new NotebookGateway(
+    app.ctl,
+    async (r) => {
+      replies.push(r);
+    },
+    vi.fn(),
+  );
+  return { ...app, gateway, replies };
+};
+const turn = (g: NotebookGateway, text: string, turnId = "t1") =>
+  g.handle({ action: "turn", turnId, text });
+const command = (
+  g: NotebookGateway,
+  value: any,
+  callId = "c1",
+  turnId = "t1",
+) => g.handle({ action: "command", turnId, callId, command: value });
+describe("native notebook tool integration", () => {
+  it("prepares but cannot commit through a tool, actual user confirms exact paise", async () => {
+    const a = make();
+    await turn(a.gateway, "I earned 500.25 at Nirmala's");
+    await command(a.gateway, {
+      operation: "prepare_entry",
+      employerName: "Nirmala",
+      earned: "500.25",
+    });
+    expect(await a.ledger.transactions()).toHaveLength(0);
+    await turn(a.gateway, "yes", "t2");
+    expect(await a.ledger.transactions()).toHaveLength(0);
+    await turn(a.gateway, "yes", "t3");
+    expect((await a.ledger.transactions())[0].amountPaise).toBe(50025);
+    await turn(a.gateway, "yes", "t3");
+    expect(await a.ledger.transactions()).toHaveLength(1);
+  });
+  it("rejects invented approval fields, raw text and save operations", async () => {
+    const a = make();
+    await turn(a.gateway, "work 500");
+    for (const value of [
+      { operation: "commit", earned: "500" },
+      { operation: "prepare_entry", earned: "500", confirmed: true },
+    ])
+      await expect(command(a.gateway, value)).rejects.toThrow();
+    await expect(
+      a.gateway.handle({
+        action: "command",
+        turnId: "t1",
+        callId: "x",
+        text: "yes",
+        command: { operation: "prepare_entry", earned: "500" },
+      }),
+    ).rejects.toThrow();
+    expect(await a.ledger.transactions()).toHaveLength(0);
+  });
+  it("carries contextual query state and calculates payments in requested interval", async () => {
+    const a = make();
+    const e = await a.ledger.addEmployer("Sharma");
+    await a.ledger.commit({
+      commandId: "work",
+      employerId: e.id,
+      date: "2026-11-20",
+      earnedPaise: 100000,
+    });
+    await a.ledger.commit({
+      commandId: "pay",
+      employerId: e.id,
+      date: "2026-11-28",
+      paidPaise: 25000,
+    });
+    await turn(a.gateway, "How much did he give me last five days?");
+    await command(a.gateway, {
+      operation: "query_balance",
+      employerId: e.id,
+      metric: "received",
+      from: "2026-11-24",
+      to: "2026-11-28",
+    });
+    expect(a.replies.at(-1).say).toContain("250");
+    const context: any = await a.gateway.handle({ action: "context" });
+    expect(context.context.query.metric).toBe("received");
+    expect(context.context.query.employerIds).toEqual([e.id]);
+    expect(context.context).not.toHaveProperty("transactions");
+  });
+  it("fills missing fields and corrects a pending draft through typed tools", async () => {
+    const a = make();
+    const e = await a.ledger.addEmployer("Anjali");
+    await turn(a.gateway, "I worked for Anjali");
+    await command(a.gateway, { operation: "prepare_entry", employerId: e.id });
+    await turn(a.gateway, "make it 600 actually", "t2");
+    await command(
+      a.gateway,
+      { operation: "revise_entry", earned: "600" },
+      "c2",
+      "t2",
+    );
+    expect(a.replies.at(-1).draft.earnedPaise).toBe(60000);
+    await turn(a.gateway, "yes", "t3");
+    expect((await a.ledger.transactions())[0].amountPaise).toBe(60000);
+  });
+  it("rejects stale turns, replay conflicts and callbacks after disconnect", async () => {
+    const a = make();
+    await turn(a.gateway, "work 500");
+    await turn(a.gateway, "actually 600", "t2");
+    await expect(
+      command(a.gateway, { operation: "prepare_entry", earned: "500" }),
+    ).rejects.toThrow("Stale");
+    await expect(turn(a.gateway, "other", "t2")).rejects.toThrow("Conflicting");
+    a.gateway.close();
+    await expect(turn(a.gateway, "yes", "t3")).rejects.toThrow();
+  });
+  it("deduplicates the same proposal and rejects conflicting call IDs", async () => {
+    const a = make();
+    await turn(a.gateway, "work for Anjali 500");
+    const v = {
+      operation: "prepare_entry",
+      employerName: "Anjali",
+      earned: "500",
+    };
+    await Promise.all([command(a.gateway, v), command(a.gateway, v)]);
+    expect(a.replies).toHaveLength(1);
+    await expect(command(a.gateway, { ...v, earned: "600" })).rejects.toThrow(
+      "Conflicting",
+    );
+  });
+  it("asks about unknown employers and never fabricates a saved balance", async () => {
+    const a = make();
+    await turn(a.gateway, "how much does Vikram owe?");
+    await command(a.gateway, {
+      operation: "query_balance",
+      employerName: "Vikram",
+    });
+    expect(a.replies.at(-1).say).toContain("Which employer");
+    expect(await a.ledger.transactions()).toHaveLength(0);
+  });
+  it("invalidates approval on a malformed financial revision", async () => {
+    const a = make();
+    const e = await a.ledger.addEmployer("Anjali");
+    await turn(a.gateway, "work 500");
+    await command(a.gateway, {
+      operation: "prepare_entry",
+      employerId: e.id,
+      earned: "500",
+    });
+    await expect(
+      command(a.gateway, { operation: "revise_entry", amount: "NaN" }, "bad"),
+    ).rejects.toThrow();
+    await turn(a.gateway, "yes", "t2");
+    expect(await a.ledger.transactions()).toHaveLength(0);
+  });
+  it.each(["te-IN", "hi-IN", "en-IN"] as const)(
+    "uses the same financial executor in %s",
+    async (lang) => {
+      const a = make();
+      a.state.lang = lang;
+      const e = await a.ledger.addEmployer("Sharma");
+      await turn(a.gateway, "work 500");
+      await command(a.gateway, {
+        operation: "prepare_entry",
+        employerId: e.id,
+        earned: "500",
+      });
+      await a.ctl.handle("yes");
+      expect((await a.ledger.transactions())[0].amountPaise).toBe(50000);
+    },
+  );
+});
+
+describe("bounded notebook disclosure", () => {
+  it("searches and pages large employer lists instead of disabling voice", async () => {
+    const a = make();
+    for (let n = 0; n < 75; n++) await a.ledger.addEmployer(`Employer ${n}`);
+    const first: any = await a.gateway.handle({ action: "context" });
+    expect(first.context.employers).toHaveLength(20);
+    expect(first.context.nextOffset).toBe(20);
+    expect(first.context.employerCount).toBe(75);
+    const search: any = await a.gateway.handle({
+      action: "context",
+      search: "Employer 74",
+    });
+    expect(search.context.employers[0].name).toBe("Employer 74");
+    await expect(
+      a.gateway.handle({ action: "context", limit: 100000 }),
+    ).rejects.toThrow();
+  });
+  it("returns save outcome without disclosing saved transaction rows", async () => {
+    const a = make();
+    const e = await a.ledger.addEmployer("Anjali");
+    await turn(a.gateway, "I worked 500");
+    await command(a.gateway, {
+      operation: "prepare_entry",
+      employerId: e.id,
+      earned: "500",
+    });
+    const saved: any = await turn(a.gateway, "yes", "t2");
+    expect(saved.reply.saved).toBe(true);
+    expect(saved.reply.savedCount).toBe(1);
+    expect(saved.reply).not.toHaveProperty("transactions");
+    expect(Array.isArray(saved.reply.saved)).toBe(false);
+  });
+});
+
+it.each(["Sharma earned about 500", "Sharma did not receive 500"])(
+  "does not let a model launder unsafe financial wording: %s",
+  async (text) => {
+    const a = make();
+    await a.ledger.addEmployer("Sharma");
+    const result: any = await turn(a.gateway, text);
+    expect(result.consumed).toBe(true);
+    expect(await a.ledger.transactions()).toHaveLength(0);
+  },
+);

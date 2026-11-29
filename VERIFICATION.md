@@ -1,3 +1,20 @@
+# Voice-Starter architecture integration — 29 November 2026
+
+This section supersedes the earlier voice architecture and verification counts below.
+
+- Local branch: `refactor/voice-starter-foundation`, created from `feat/conversation-orchestrator` at `2adf36bd1d641ed31760b64d8fca62c816d3e139`.
+- Reused Voice-Starter main snapshot `ea46b1911a3f0c186c3d092f9289c2f85fdf8d2d` by copying/adapting code, without importing commits or history. Provenance and MIT notice are retained under `voice-runtime`.
+- One native AgentSession owns configurable STT/LLM/TTS, conversational history, interruption and tool execution. Removed the transcript-only worker, custom cloud recorder, REST speech adapters and Node model loop. Browser speech/local parsing remain the existing no-key compatibility mode.
+- Financial tools read or propose only. Actual user confirmation passes through the existing device financial executor. Exact-paise calculations, IndexedDB, duplicate checks, corrections, statements, practice isolation, offline shell and existing screens remain in Sakshi.
+- TypeScript: 162 tests passed across 12 suites, including contextual queries, clarification, correction, unsafe wording, confirmation replay, stale calls, session authentication, microphone ownership and readback.
+- Python: 49 tests passed; Ruff lint and format checks passed. Tests cover native tools, provider constructors/options, configuration, optional speech stages and notebook boundaries. Worker CLI import/startup help passed.
+- Production build passed. The native LiveKit client is loaded on demand; its approximately 605 KB minified chunk triggers Vite's size advisory. Initial application JavaScript is approximately 294 KB minified.
+- Chrome: 25 production-browser scenarios passed, covering mobile/desktop layouts, financial flows, voice-panel behavior, failed session fallback, cancellation, persistence, offline operation and PDF flow.
+- Sarvam compatibility was checked against the installed pinned 1.8.12 plugin and official references. Synthetic constructor checks do not establish live account access or speech quality.
+- No live STT/LLM/TTS inference, physical microphone interruption or end-to-end latency benchmark was performed. These require configured provider credentials and a running LiveKit worker. The token issuer retains the existing development-only authorization boundary; public deployment needs authenticated room issuance.
+- No GitHub push was performed.
+
+---
 # Release audit
 
 ## Supplied palette and home-panel correction

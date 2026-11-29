@@ -6,3 +6,9 @@ dist-server
 **/.env.*
 *.log
 *.zip
+
+**/.venv
+**/__pycache__
+**/.pytest_cache
+*.py
+voice-runtime

@@ -298,7 +298,7 @@ test("zero-key API rejects cross-site voice use and returns explicit API errors"
     (
       await request.post("/api/tts", { data: { text: "Test", lang: "en-IN" } })
     ).status(),
-  ).toBe(503);
+  ).toBe(404);
   expect(
     (
       await request.post("/api/stt", {
@@ -371,9 +371,9 @@ test("cloud readback requires explicit opt-in for typed replies and can be revok
 }) => {
   let requests = 0;
   await page.route("**/api/health", (route) =>
-    route.fulfill({ json: { sarvam: true } }),
+    route.fulfill({ json: { livekit: true } }),
   );
-  await page.route("**/api/tts", (route) => {
+  await page.route("**/api/voice-session", (route) => {
     requests++;
     return route.fulfill({ status: 503, json: { error: "test fallback" } });
   });
@@ -416,7 +416,10 @@ test("microphone provider failure offers fallback but waits for separate consent
   page,
 }) => {
   await page.route("**/api/health", (route) =>
-    route.fulfill({ json: { sarvam: true } }),
+    route.fulfill({ json: { livekit: true } }),
+  );
+  await page.route("**/api/voice-session", (route) =>
+    route.fulfill({ status: 503, json: { error: "test unavailable" } }),
   );
   await page.addInitScript(() => {
     (window as any).browserStarts = 0;
@@ -483,70 +486,16 @@ test("missing JavaScript returns 404 instead of the SPA shell", async ({
   expect(await response.text()).not.toContain("<html");
 });
 
-test("model tools require consent, preserve review, and invalidate an uncertain correction", async ({
+test("unavailable native conversation falls back to the local notebook without repeated starts", async ({
   page,
 }) => {
-  let calls = 0;
+  let starts = 0;
   await page.route("**/api/health", (route) =>
-    route.fulfill({ json: { llm: true, sarvam: false } }),
+    route.fulfill({ json: { livekit: true } }),
   );
-  await page.route("**/api/interpret", (route) => {
-    calls++;
-    expect(route.request().headers()["x-sakshi-cloud-consent"]).toBe("on");
-    const { text, context } = route.request().postDataJSON();
-    expect(context.lang).toBe("en-IN");
-    const command =
-      text === "Actually 600"
-        ? { operation: "revise_entry", amount: "600" }
-        : text === "that amount is uncertain"
-          ? { operation: "request_clarification", uncertainty: "ambiguous" }
-          : {
-              operation: "prepare_entry",
-              employerName: "Anjali",
-              earned: "750",
-            };
-    return route.fulfill({ json: command });
-  });
-  await english(page);
-  await command(page, "Sharma worked 500");
-  await command(page, "cancel");
-  expect(calls).toBe(0);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page
-    .getByRole("checkbox", { name: "Help understand my words", exact: false })
-    .check();
-  await page.screenshot({
-    path: "test-results/understanding-settings-phone.png",
-    fullPage: true,
-  });
-  await command(page, "Anjali owes me for today's shift");
-  await command(page, "yes"); // explicitly add employer
-  await expect(
-    page.getByRole("button", { name: "Yes, save", exact: true }),
-  ).toBeVisible();
-  await expect(page.locator(".balance-display")).toHaveText("₹0");
-  await command(page, "that amount is uncertain");
-  await expect(
-    page.getByRole("button", { name: "Yes, save", exact: true }),
-  ).toHaveCount(0);
-  await command(page, "yes");
-  await expect(page.locator(".balance-display")).toHaveText("₹0");
-  await command(page, "Actually 600");
-  await page.getByRole("button", { name: "Yes, save", exact: true }).click();
-  await expect(page.locator(".balance-display")).toHaveText("₹600");
-  expect(calls).toBe(3);
-});
-
-test("model outage falls back to useful local parsing and does not retry each turn", async ({
-  page,
-}) => {
-  let calls = 0;
-  await page.route("**/api/health", (route) =>
-    route.fulfill({ json: { llm: true, sarvam: false } }),
-  );
-  await page.route("**/api/interpret", (route) => {
-    calls++;
-    return route.fulfill({ status: 503, json: { error: "offline" } });
+  await page.route("**/api/voice-session", (route) => {
+    starts++;
+    return route.fulfill({ status: 503, json: { error: "test unavailable" } });
   });
   await english(page);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -560,32 +509,22 @@ test("model outage falls back to useful local parsing and does not retry each tu
   await command(page, "Nirmala received 125");
   await command(page, "yes");
   await expect(page.locator(".balance-display")).toHaveText("₹625");
-  expect(calls).toBe(1);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await expect(page.getByText("Voice timings", { exact: true })).toHaveCount(0);
+  expect(starts).toBe(1);
 });
 
-test("leaving Speak aborts model interpretation before it can create a draft", async ({
+test("leaving Speak cancels native session startup without creating a late draft", async ({
   page,
 }) => {
   let requested = false,
     release!: () => void;
   await page.route("**/api/health", (route) =>
-    route.fulfill({ json: { llm: true, sarvam: false } }),
+    route.fulfill({ json: { livekit: true } }),
   );
-  await page.route("**/api/interpret", async (route) => {
+  await page.route("**/api/voice-session", async (route) => {
     requested = true;
-    await new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    await new Promise<void>((r) => (release = r));
     await route
-      .fulfill({
-        json: {
-          operation: "prepare_entry",
-          employerName: "Anjali",
-          earned: "999",
-        },
-      })
+      .fulfill({ status: 503, json: { error: "test" } })
       .catch(() => {});
   });
   await english(page);

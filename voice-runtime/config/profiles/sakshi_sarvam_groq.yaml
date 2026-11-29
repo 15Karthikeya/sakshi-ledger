@@ -1,0 +1,14 @@
+version: 1
+name: sakshi_sarvam_groq
+stt:
+  provider: sarvam
+  model: "saaras:v4"
+  language: te-IN
+llm:
+  provider: groq
+tts:
+  provider: sarvam
+  model: "bulbul:v3"
+  voice: shubh
+  language: te-IN
+turn_detection: vad

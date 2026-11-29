@@ -26,8 +26,9 @@ import { PRACTICE, type Mode } from "./session";
 import type { Shared } from "./shared";
 import { cloudReadbackAllowed, microphoneLease } from "./voice";
 import { VoiceConsent } from "./VoiceConsent";
-import { cloudUnderstandingAllowed } from "../nlu/hybrid";
-import type { LiveVoiceSession } from "../voice/liveSession";
+import { cloudUnderstandingAllowed } from "./voice";
+import { NotebookGateway } from "../conversation/notebookGateway";
+import type { VoiceSession } from "../voice/session";
 
 export interface ChatMessage {
   id: string;
@@ -81,7 +82,9 @@ export default function Speak(p: Props) {
     cloudUnderstandingAllowed,
   );
   const interpretation = useRef<AbortController | null>(null);
-  const liveSession = useRef<LiveVoiceSession | null>(null);
+  const liveSession = useRef<VoiceSession | null>(null);
+  const runtimeUnavailableUntil = useRef(0);
+  const gateway = useRef<NotebookGateway | null>(null);
   const liveRequest = useRef<AbortController | null>(null);
   const [live, setLive] = useState(false);
   const [liveConsent, setLiveConsent] = useState(false);
@@ -94,6 +97,8 @@ export default function Speak(p: Props) {
   const nameRef = useRef<HTMLInputElement>(null);
 
   function stopLive() {
+    gateway.current?.close();
+    gateway.current = null;
     liveRequest.current?.abort();
     liveRequest.current = null;
     liveSession.current?.close();
@@ -188,6 +193,27 @@ export default function Speak(p: Props) {
     fromCapture = false,
   ): Promise<Reply | undefined> {
     if (processing.current) return;
+    const generationAtStart = token.current;
+    if (
+      !fromCapture &&
+      !remote &&
+      p.livekit &&
+      Date.now() >= runtimeUnavailableUntil.current &&
+      cloudUnderstandingAllowed() &&
+      !liveSession.current
+    )
+      await startLive(true);
+    if (generationAtStart !== token.current || document.hidden) return;
+    if (!fromCapture && !remote && liveSession.current) {
+      openNewTurn();
+      setError("");
+      try {
+        await liveSession.current.sendText(text);
+      } catch {
+        setError(t("Live voice failed"));
+      }
+      return;
+    }
     processing.current = true;
     if (!fromCapture && !remote) openNewTurn();
     if (!remote) stopLive();
@@ -214,10 +240,6 @@ export default function Speak(p: Props) {
         text,
         remote ? AbortSignal.any([request.signal, remote]) : request.signal,
       );
-      if (session.interpretation) {
-        metrics.record("understanding", session.interpretation.durationMs);
-        metrics.outcome(`understanding_${session.interpretation.outcome}`);
-      }
       if (!result.ignored) metrics.record("intent", performance.now() - start);
       // Refresh even if the screen/language changed after an authorized write.
       await p.refresh();
@@ -434,7 +456,8 @@ export default function Speak(p: Props) {
     }
   }
 
-  async function startLive() {
+  async function startLive(textOnly = false) {
+    if (liveRequest.current) return;
     const request = new AbortController();
     liveRequest.current = request;
     setLiveConsent(false);
@@ -445,33 +468,67 @@ export default function Speak(p: Props) {
     openNewTurn();
     setLive(true);
     try {
-      const { LiveVoiceSession } = await import("../voice/liveSession");
-      if (request.signal.aborted || document.hidden) {
-        setLive(false);
-        return;
-      }
-      const voice = new LiveVoiceSession(
-        async (input, signal) => {
-          const result = await process(input.text, undefined, signal);
-          return { say: result?.say ?? "", ignored: result?.ignored };
+      const { VoiceSession } = await import("../voice/session");
+      if (request.signal.aborted || document.hidden) return;
+      const append = (id: string, role: "user" | "assistant", text: string) => {
+        if (request.signal.aborted) return;
+        p.setMessages((rows) =>
+          [...rows.filter((row) => row.id !== id), { id, role, text }].slice(
+            -60,
+          ),
+        );
+        setFollowing(true);
+      };
+      const notebook = new NotebookGateway(
+        session.controller,
+        async (result) => {
+          await p.refresh();
+          if (request.signal.aborted) return;
+          setReply(result);
+          if (result.navigate) {
+            p.setStatementFor(
+              result.navigate.employerId,
+              result.navigate.period,
+            );
+            p.setTab("statement");
+          }
         },
-        () => {
+        (id, text) => append(id, "user", text),
+      );
+      gateway.current = notebook;
+      const voice = new VoiceSession({
+        notebook: (value) => notebook.handle(value),
+        message: append,
+        state: (state) => {
+          if (request.signal.aborted) return;
+          setSpeaking(state === "speaking");
+          setBusy(state === "thinking" || state === "executing");
+        },
+        userStarted: () => {
+          if (!request.signal.aborted) openNewTurn();
+        },
+        ended: () => {
+          notebook.close();
           if (liveRequest.current === request) {
             setLive(false);
+            setBusy(false);
+            setSpeaking(false);
             liveSession.current = null;
             liveRequest.current = null;
           }
         },
-      );
+      });
       liveSession.current = voice;
-      await voice.start(lang);
+      await voice.start(lang, textOnly, !textOnly || cloudReadbackAllowed());
       if (request.signal.aborted) voice.close();
     } catch {
       const canceled = request.signal.aborted;
       if (liveRequest.current === request) stopLive();
       if (!canceled) {
+        runtimeUnavailableUntil.current = Date.now() + 30000;
         setLive(false);
         setError(t("Live voice failed"));
+        if (!textOnly && kit.stt.length) setFallback(0);
       }
     }
   }
@@ -922,7 +979,7 @@ export default function Speak(p: Props) {
               }}
             />
           </label>
-          {(p.llm || cloudUnderstanding) && (
+          {(p.livekit || cloudUnderstanding) && (
             <label className="preference-switch">
               <span>
                 {t("Help understand my words")}
@@ -931,9 +988,10 @@ export default function Speak(p: Props) {
               <input
                 type="checkbox"
                 checked={cloudUnderstanding}
-                disabled={!p.llm && !cloudUnderstanding}
+                disabled={!p.livekit && !cloudUnderstanding}
                 onChange={(e) => {
                   interpretation.current?.abort();
+                  stopLive();
                   try {
                     localStorage.setItem(
                       "sakshi.cloudUnderstanding",

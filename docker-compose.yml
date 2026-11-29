@@ -5,22 +5,11 @@ services:
     ports:
       - "3000:3000"
     environment:
-      SARVAM_API_KEY: "${SARVAM_API_KEY:-}"
-      SARVAM_BASE_URL: "${SARVAM_BASE_URL:-https://api.sarvam.ai}"
-      SARVAM_STT_MODEL: "${SARVAM_STT_MODEL:-saaras:v4}"
-      SARVAM_STT_MODE: "${SARVAM_STT_MODE:-codemix}"
-      SARVAM_TTS_MODEL: "${SARVAM_TTS_MODEL:-bulbul:v4-flash}"
-      SARVAM_SPEAKER_TE: "${SARVAM_SPEAKER_TE:-kavitha_te_conversation}"
-      SARVAM_SPEAKER_HI: "${SARVAM_SPEAKER_HI:-roopa_hi_conversational}"
-      SARVAM_SPEAKER_EN: "${SARVAM_SPEAKER_EN:-sanchita_en_companion}"
       VOICE_IP_PER_MINUTE: "${VOICE_IP_PER_MINUTE:-40}"
       VOICE_GLOBAL_PER_MINUTE: "${VOICE_GLOBAL_PER_MINUTE:-200}"
       VOICE_DAILY_REQUESTS: "${VOICE_DAILY_REQUESTS:-1000}"
       VOICE_CONCURRENCY: "${VOICE_CONCURRENCY:-8}"
       TRUST_PROXY: "${TRUST_PROXY:-}"
-      LLM_API_KEY: "${LLM_API_KEY:-}"
-      LLM_MODEL: "${LLM_MODEL:-}"
-      LLM_BASE_URL: "${LLM_BASE_URL:-https://generativelanguage.googleapis.com/v1beta/openai/}"
     healthcheck:
       test:
         [
