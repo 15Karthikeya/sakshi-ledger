@@ -174,11 +174,11 @@ export class ConversationController {
       : "long";
   }
 
-  cancel(): Reply {
+  cancel(say = this.m().cancelled()): Reply {
     this.draft = null;
     this.pending = null;
     this.phase = "IDLE";
-    return this.reply(this.m().cancelled());
+    return this.reply(say);
   }
 
   async handle(text: string): Promise<Reply> {
@@ -198,6 +198,7 @@ export class ConversationController {
         today: this.today(),
         hasDraft: this.hasDraft(),
       });
+      if (parsed.negatedPayment) return await this.denyPayment(parsed);
       if (parsed.invalidAmount) {
         // An attempted correction invalidates the previous confirmation offer.
         if (this.draft && !this.pending) this.pending = { type: "WHAT_CHANGE" };
@@ -227,6 +228,34 @@ export class ConversationController {
     }
   }
 
+  private async denyPayment(p: Parsed): Promise<Reply> {
+    const d = this.draft;
+    const m = this.m();
+    this.confirmationOfferedAt = 0;
+    if (!d) {
+      this.phase = "IDLE";
+      return this.reply(m.negated());
+    }
+    if (
+      d.paidPaise === undefined ||
+      (p.neutralPaise !== undefined && p.neutralPaise !== d.paidPaise)
+    ) {
+      this.pending ??= { type: "WHAT_CHANGE" };
+      this.phase = "CLARIFYING";
+      return this.reply(`${m.negated()} ${this.pendingPrompt(this.pending)}`);
+    }
+
+    d.paidPaise = undefined;
+    d.version++;
+    d.reviewedIds = undefined;
+    d.corrections = undefined;
+    d.reverseIds = undefined;
+    if (d.earnedPaise === undefined && d.neutralPaise === undefined)
+      return this.cancel(m.negated());
+    const review = await this.advance();
+    return this.reply(`${m.negated()} ${review.say}`);
+  }
+
   // ---------- new command ----------
   private async handleNew(p: Parsed): Promise<Reply> {
     const m = this.m();
@@ -235,10 +264,6 @@ export class ConversationController {
       case "LOG_PAYMENT":
         return this.startDraft(p);
       case "CLARIFY":
-        if (p.negatedPayment) {
-          this.phase = "IDLE";
-          return this.reply(m.negated());
-        }
         return this.startDraft(p);
       case "REPEAT":
         this.phase = "IDLE";
@@ -353,8 +378,10 @@ export class ConversationController {
       this.phase = "CLARIFYING";
       return this.reply(this.pendingPrompt(pend));
     }
-    if (p.negatedPayment || p.extraAmounts)
-      return this.reply(p.negatedPayment ? m.negated() : m.extra());
+    if (p.extraAmounts) {
+      this.phase = "CLARIFYING";
+      return this.reply(m.extra());
+    }
     switch (pend.type) {
       case "ADD_EMPLOYER":
         if (p.yes && !p.no) {
@@ -397,11 +424,12 @@ export class ConversationController {
         if (p.neutralPaise !== undefined) d.neutralPaise = p.neutralPaise;
         return this.advance();
       case "WHAT_CHANGE":
-        if (p.intent !== "CORRECT") return this.reply(m.askChange());
-        return this.applyCorrection(p);
+        if (p.intent === "CORRECT") return this.applyCorrection(p);
+        this.phase = "CLARIFYING";
+        return this.reply(m.askChange());
       case "DUPLICATE": {
         const choice = classifyDuplicate(raw);
-        if (choice === "SAME") {
+        if (choice === "SAME" && this.hasExactDuplicate(pend.records)) {
           const field =
             pend.records[0].type === "WORK_LOGGED"
               ? "earnedPaise"
@@ -413,7 +441,7 @@ export class ConversationController {
           ];
           this.pending = null;
           if (d.earnedPaise === undefined && d.paidPaise === undefined)
-            return this.cancel();
+            return this.cancel(m.dupSkipped());
           return this.advance();
         }
         if (choice === "ANOTHER") {
@@ -454,7 +482,6 @@ export class ConversationController {
 
   // ---------- draft review ----------
   private async handleDraft(p: Parsed): Promise<Reply> {
-    if (p.negatedPayment) return this.reply(this.m().negated());
     switch (p.intent) {
       case "CONFIRM":
         return this.commit();
@@ -530,6 +557,12 @@ export class ConversationController {
     return this.advance();
   }
 
+  private hasExactDuplicate(records: Transaction[]): boolean {
+    const d = this.draft!;
+    const amount = records[0].type === "WORK_LOGGED" ? d.earnedPaise : d.paidPaise;
+    return records.some((record) => record.amountPaise === amount);
+  }
+
   private existingPrompt(records: Transaction[]): string {
     const lang = this.d.getLang(),
       t = ui(lang),
@@ -538,12 +571,13 @@ export class ConversationController {
       .map((r, i) => `${i + 1}: ${formatINR(r.amountPaise)}`)
       .join("; ");
     const kind = t(records[0].type === "WORK_LOGGED" ? "Earned" : "Received");
+    const exact = this.hasExactDuplicate(records);
     const question =
       lang === "te-IN"
-        ? "కొత్త నమోదు కోసం another, సవరించడానికి correct, ఇదే నమోదు అయితే same, లేదా cancel చెప్పండి. yes సరిపోదు."
+        ? `కొత్త నమోదు కోసం another, సవరించడానికి correct${exact ? ", ఇదే నమోదు అయితే same" : ""}, లేదా cancel చెప్పండి. yes సరిపోదు.`
         : lang === "hi-IN"
-          ? "नई प्रविष्टि के लिए another, सुधार के लिए correct, यही पुरानी हो तो same, या cancel कहें। yes से चयन नहीं होगा।"
-          : "Say another to add, correct to replace a record, same to skip this part, or cancel. A yes does not select an option.";
+          ? `नई प्रविष्टि के लिए another, सुधार के लिए correct${exact ? ", यही पुरानी हो तो same" : ""}, या cancel कहें। yes से चयन नहीं होगा।`
+          : `Say another to add, correct to replace a record${exact ? ", same if already recorded" : ""}, or cancel. A yes does not select an option.`;
     return `${d.employer!.name}, ${d.date}. ${kind}: ${list}. ${question}`;
   }
   private recordPrompt(records: Transaction[]): string {

@@ -47,6 +47,34 @@ describe("PR review regressions", () => {
     await s.ctl.handle("yes");
     expect(await s.ledger.transactions()).toHaveLength(2);
   });
+  it("keeps the duplicate question open for a negated or conflicting reply", async () => {
+    const s = await ready();
+    await record(s, 500);
+    await s.ctl.handle("Sharma worked 500");
+    await s.ctl.handle("yes");
+    for (const answer of ["not the same", "another or same", "do not correct"]) {
+      const reply = await s.ctl.handle(answer);
+      expect(reply.phase).toBe("CLARIFYING");
+      expect(reply.draft?.earnedPaise).toBe(50000);
+      expect(await s.ledger.transactions()).toHaveLength(1);
+    }
+    expect((await s.ctl.handle("already recorded")).phase).toBe("IDLE");
+    expect(await s.ledger.transactions()).toHaveLength(1);
+  });
+  it("does not allow skipping a different amount as already recorded", async () => {
+    const s = await ready();
+    await record(s, 500);
+    await s.ctl.handle("Sharma worked 600");
+    const question = await s.ctl.handle("yes");
+    expect(question.say).not.toContain("same if already recorded");
+    const reply = await s.ctl.handle("same");
+    expect(reply.phase).toBe("CLARIFYING");
+    expect(reply.draft?.earnedPaise).toBe(60000);
+    expect(await s.ledger.transactions()).toHaveLength(1);
+    expect((await s.ctl.handle("another")).phase).toBe("CONFIRMING");
+    await s.ctl.handle("yes");
+    expect((await s.ledger.summary()).earnedPaise).toBe(110000);
+  });
   it("selects one of multiple records and reads old and new amounts before replacement", async () => {
     const s = await ready();
     await record(s, 500);
@@ -94,6 +122,36 @@ describe("PR review regressions", () => {
       expect((await s.ledger.summary()).balancePaise).toBe(60000);
     },
   );
+  it("removes a denied payment and confirms only the remaining work", async () => {
+    const s = await ready();
+    await s.ctl.handle("Sharma worked 500, received 200");
+    const preview = await s.ctl.handle("I didn't receive 200");
+    expect(preview.phase).toBe("CONFIRMING");
+    expect(preview.draft?.earnedPaise).toBe(50000);
+    expect(preview.draft?.paidPaise).toBeUndefined();
+    expect(await s.ledger.transactions()).toHaveLength(0);
+    await s.ctl.handle("yes");
+    expect(await s.ledger.transactions()).toEqual([
+      expect.objectContaining({ type: "WORK_LOGGED", amountPaise: 50000 }),
+    ]);
+    expect((await s.ledger.summary()).balancePaise).toBe(50000);
+  });
+  it("discards a denied payment-only draft before another yes", async () => {
+    const s = await ready();
+    await s.ctl.handle("Sharma received 200");
+    const reply = await s.ctl.handle("I didn't receive 200");
+    expect(reply.phase).toBe("IDLE");
+    expect(reply.draft).toBeUndefined();
+    await s.ctl.handle("yes");
+    expect(await s.ledger.transactions()).toHaveLength(0);
+  });
+  it("asks for clarification when the denied amount differs from the draft", async () => {
+    const s = await ready();
+    await s.ctl.handle("Sharma worked 500, received 200");
+    expect((await s.ctl.handle("I didn't receive 600")).phase).toBe("CLARIFYING");
+    expect((await s.ctl.handle("yes")).phase).toBe("CLARIFYING");
+    expect(await s.ledger.transactions()).toHaveLength(0);
+  });
   it("does not resurrect a cleared employer without Web Locks", async () => {
     vi.stubGlobal("navigator", {});
     const a = new IndexedDbRepository(),

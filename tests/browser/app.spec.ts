@@ -461,3 +461,17 @@ test("missing JavaScript returns 404 instead of the SPA shell", async ({
   expect(response.status()).toBe(404);
   expect(await response.text()).not.toContain("<html");
 });
+
+test("denying a pending payment keeps only the confirmed work", async ({ page }) => {
+  await english(page);
+  await command(page, "Sharma ji ke ghar five hundred ka kaam kiya, 200 rupaye mile");
+  await expect(page.getByText("Sharma is new.")).toBeVisible();
+  await command(page, "yes");
+  await expect(page.getByText("₹500 work, ₹200 received", { exact: false })).toBeVisible();
+  await command(page, "I didn't receive 200");
+  await expect(page.getByText("₹500 work, ₹500 pending", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Yes, save" }).click();
+  await expect(page.locator(".balance-display")).toHaveText("₹500");
+  await page.reload();
+  await expect(page.locator(".balance-display")).toHaveText("₹500");
+});

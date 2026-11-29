@@ -47,9 +47,8 @@ export class IndexedDbRepository implements LedgerRepository {
   private dbp?: Promise<IDBDatabase>;
 
   async withExclusiveWrite<T>(write: () => Promise<T>): Promise<T> {
-    return navigator.locks
-      ? await navigator.locks.request("sakshi-ledger-write", write)
-      : write();
+    const locks = globalThis.navigator?.locks;
+    return locks ? await locks.request("sakshi-ledger-write", write) : write();
   }
   private db() {
     return (this.dbp ??= new Promise<IDBDatabase>((res, rej) => {
