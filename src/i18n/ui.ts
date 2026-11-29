@@ -29,6 +29,7 @@ const text = {
   "Received so far": ["ఇప్పటివరకు అందినది", "अब तक मिले"],
   "All saved records": ["సేవ్ చేసిన అన్ని లెక్కలు", "सभी दर्ज हिसाब"],
   "Your conversation": ["మీ సంభాషణ", "आपकी बातचीत"],
+  Speak: ["మాట్లాడండి", "बोलिए"],
   "Speak naturally": ["సహజంగా మాట్లాడండి", "आसानी से बोलिए"],
   "Tell Sakshi about your work or a payment.": [
     "మీ పని లేదా అందిన డబ్బు గురించి చెప్పండి.",

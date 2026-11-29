@@ -4,15 +4,15 @@
 
 :root {
   color-scheme: light;
-  --surface: #111716;
-  --card: #19201f;
-  --ink: #edf2ef;
-  --muted: #a9b6af;
-  --brand: #83d8b1;
-  --brand-soft: #233d32;
-  --line: #35443d;
-  --focus: #a44e17;
-  --danger: #ffaaa8;
+  --surface: #e9f5ff;
+  --card: #f7fafc;
+  --ink: #253445;
+  --muted: #566779;
+  --brand: #245da6;
+  --brand-soft: #dcecff;
+  --line: #cbd9e4;
+  --focus: #315fbe;
+  --danger: #9b3842;
 }
 html,
 body,
@@ -22,7 +22,7 @@ body,
 }
 body {
   margin: 0;
-  background: #0b100e;
+  background: #e9f5ff;
   color: var(--ink);
   font-family:
     system-ui, "Nirmala UI", "Noto Sans Telugu", "Noto Sans Devanagari",
@@ -221,7 +221,7 @@ summary {
   border: 1px solid var(--brand);
 }
 .primary-button:hover:enabled {
-  background: #1b5042;
+  background: #234f89;
 }
 .secondary-button {
   background: var(--card);
@@ -472,7 +472,7 @@ summary {
 .chat-line > p {
   padding: 12px 15px;
   border-radius: 3px 14px 14px 14px;
-  background: #25312b;
+  background: #eee6d7;
   color: var(--ink);
   max-width: 85%;
   white-space: pre-wrap;
@@ -483,8 +483,8 @@ summary {
   align-items: flex-end;
 }
 .chat-line.user > p {
-  background: var(--brand-soft);
-  color: #e4f8ec;
+  background: #4c528b;
+  color: #ffffff;
   border-radius: 14px 3px 14px 14px;
 }
 .thinking-dots {
@@ -537,7 +537,7 @@ summary {
 .mic-action {
   color: var(--brand);
   background: var(--brand-soft);
-  border: 1px solid #a2c4b6;
+  border: 1px solid #cbd9e4;
 }
 .mic-action.recording {
   color: #9c3434;
@@ -585,7 +585,7 @@ summary {
 .review-card {
   max-width: 100%;
   background: var(--card);
-  border: 1px solid #8fb09e;
+  border: 1px solid #b6c9dc;
   padding: 16px;
   margin: 8px 0 20px;
   border-radius: 12px;
@@ -674,7 +674,7 @@ summary {
   padding: 18px;
 }
 .ledger-card > button:hover {
-  background: #24322a;
+  background: #e9f5ff;
 }
 .employer-avatar {
   display: grid;
@@ -684,9 +684,9 @@ summary {
   flex: 0 0 38px;
   border: 1px solid #dce4df;
   border-radius: 50%;
-  background: #26372c;
+  background: #dfe9f1;
   font-weight: 500;
-  color: #bfd3c5;
+  color: #43586d;
 }
 .employer-name {
   flex: 1;
@@ -1372,7 +1372,7 @@ summary {
 
 /* Screen structure follows the supplied three wireframes. */
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 .app-shell[data-screen="speak"] > main {
   display: block;
@@ -1415,7 +1415,7 @@ summary {
   flex-direction: column;
   position: relative;
   min-height: 220px;
-  border: 1px solid #50705e;
+  border: 1px solid #c4d4e2;
   background: var(--card);
   border-radius: 16px;
   overflow: hidden;
@@ -1442,32 +1442,6 @@ summary {
 }
 .voice-expand:hover {
   background: var(--brand-soft);
-}
-.voice-wave {
-  height: 44px;
-  flex-shrink: 0;
-  margin: 0 20px;
-  overflow: hidden;
-}
-.voice-wave svg {
-  width: 100%;
-  height: 100%;
-  fill: none;
-  stroke: #e1f3e8;
-  stroke-width: 1.5;
-  opacity: 0.65;
-}
-.voice-wave.active svg {
-  animation: wave-travel 2.4s ease-in-out infinite;
-}
-@keyframes wave-travel {
-  0%,
-  100% {
-    transform: translateX(-2%) scaleY(0.5);
-  }
-  50% {
-    transform: translateX(2%) scaleY(1.1);
-  }
 }
 .voice-caption {
   padding: 10px 20px 20px;
@@ -1509,10 +1483,10 @@ summary {
 }
 .primary-button,
 .send-action {
-  color: #102218;
+  color: #ffffff;
 }
 .primary-button:hover:enabled {
-  background: #a0e8c7;
+  background: #234f89;
 }
 .secondary-button:hover:enabled {
   background: var(--brand-soft);
@@ -1573,8 +1547,8 @@ input::placeholder {
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background: #29392f;
-  color: #c4d4c9;
+  background: #e5edf4;
+  color: #43586d;
 }
 .update-symbol.payment {
   background: var(--brand-soft);
@@ -1629,7 +1603,7 @@ input::placeholder {
   min-height: 44px;
 }
 .period-shortcuts button[aria-pressed="true"] {
-  color: #102218;
+  color: #ffffff;
   background: var(--brand);
   border-color: var(--brand);
 }
@@ -1708,8 +1682,8 @@ input::placeholder {
   margin-top: 12px;
 }
 .error-note {
-  background: #382c1b;
-  color: #ffdb9b;
+  background: #fff1dd;
+  color: #694417;
 }
 .empty-state,
 .search-field,
@@ -1804,15 +1778,15 @@ input::placeholder {
   padding: 8px 0;
 }
 .brand-mark {
-  background: #32483b;
-  color: #e8f7ec;
+  background: #dcecff;
+  color: #315f90;
 }
 .timeline-dot {
-  background: #344239;
-  color: #d4e1d7;
+  background: #e0eaf3;
+  color: #43586d;
 }
 .transaction-dialog::backdrop {
-  background: #0b100ecc;
+  background: #e9f5ffcc;
 }
 @media screen {
   .statement-card {
@@ -1850,4 +1824,187 @@ input::placeholder {
   justify-self: end;
   margin-top: 0;
 }
-.voice-caption { display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden; }
+.voice-caption {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+/* Reference palette: pale blue/cement surfaces, indigo + sand conversation,
+   restrained blue actions and a desaturated charcoal-blue navigation bar. */
+:root {
+  --accent: #4d96ff;
+  --indigo: #4c528b;
+  --sand: #eee6d7;
+  --nav: #344452;
+}
+.app-shell > header {
+  background: var(--surface);
+}
+.app-shell > nav {
+  background: var(--nav);
+  border-color: #455663;
+}
+.app-shell > nav button {
+  color: #d4e0e9;
+  font-weight: 400;
+}
+.app-shell > nav button[aria-current="true"] {
+  background: #485e70;
+  color: #fff;
+}
+.app-shell > nav button:hover {
+  background: #425767;
+}
+.voice-panel {
+  background: #f7fafc;
+  border-color: #c4d4e2;
+  border-radius: 20px;
+}
+.voice-panel .conversation-heading {
+  position: relative;
+  min-height: 108px;
+  padding: 20px 20px 24px;
+  align-items: flex-start;
+  z-index: 2;
+}
+.conversation-heading > div:first-child {
+  max-width: 40%;
+}
+.conversation-heading h2 {
+  font-size: 16px;
+  font-weight: 500;
+}
+.conversation-state {
+  display: block;
+  margin-top: 4px;
+}
+.voice-orbit {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: 1px solid #b8cadb;
+  background: #e4edf5;
+  color: #435a71;
+}
+.voice-orbit.is-active {
+  background: #dcecff;
+  color: #245da6;
+}
+.voice-expand {
+  margin-left: auto;
+  align-self: flex-end;
+  color: #435a71;
+}
+.conversation-fade {
+  pointer-events: none;
+  position: absolute;
+  top: 91px;
+  left: -2%;
+  width: 104%;
+  height: 38px;
+  z-index: 3;
+  border-radius: 0 0 50% 40% / 0 0 55% 45%;
+  background: linear-gradient(
+    to bottom,
+    #f7fafc 5%,
+    #ffffffc2 40%,
+    #ffffff00 100%
+  );
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+  -webkit-mask-image: linear-gradient(#000 25%, transparent);
+  mask-image: linear-gradient(#000 25%, transparent);
+}
+.voice-panel.collapsed .conversation-fade {
+  display: none;
+}
+.conversation-log {
+  padding-top: 26px;
+  padding-bottom: 18px;
+}
+.chat-line.assistant > p {
+  background: var(--sand);
+  color: #3e3b35;
+}
+.chat-line.user > p {
+  background: var(--indigo);
+  color: #fff;
+}
+.chat-author {
+  color: #566779;
+}
+.voice-caption {
+  color: #435467;
+}
+.chat-composer {
+  background: #e0eaf3;
+  border-color: #c4d4e2;
+  padding: 10px 12px;
+}
+.chat-composer input {
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+  padding-inline: 8px;
+}
+.mic-action {
+  background: transparent;
+  border: 0;
+  color: #435a71;
+}
+.mic-action.recording {
+  background: #d2e3f8;
+  color: #234f89;
+  border: 0;
+}
+.send-action {
+  background: var(--accent);
+  color: #132c4d;
+}
+.send-action:hover:enabled {
+  background: #70abff;
+}
+.primary-button {
+  background: var(--accent);
+  color: #132c4d;
+  border-color: #6a9bd8;
+}
+.primary-button:hover:enabled {
+  background: #70abff;
+}
+.period-shortcuts button[aria-pressed="true"] {
+  background: #dcecff;
+  border-color: #8aaed7;
+  color: #234f89;
+}
+.conversation-totals > div {
+  background: #f3f7fa;
+}
+.conversation-totals > div:last-child {
+  background: #dfeeff;
+  border-color: #b9d1ed;
+}
+.conversation-totals > div:last-child strong {
+  color: #234f89;
+}
+.update-symbol,
+.update-symbol.payment,
+.timeline-dot {
+  background: #e0eaf3;
+  color: #435a71;
+}
+.employer-avatar {
+  background: #e0eaf3;
+  color: #435a71;
+  border-color: #c4d4e2;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-line {
+    animation: none;
+  }
+}

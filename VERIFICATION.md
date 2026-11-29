@@ -1,5 +1,13 @@
 # Release audit
 
+## Supplied palette and home-panel correction
+
+- Replaced the dark green theme with the supplied pale blue reference, restrained blue actions, indigo user bubbles, sand assistant bubbles and desaturated charcoal-blue navigation. Updated native form controls, browser chrome and PWA colors.
+- Installed Lucide React for navigation, settings, voice, send, disclosure and recent-update icons. The white curved area is now a blurred text-exit edge above the conversation, not an animated waveform.
+- Manual collapse survives recognition, processing and reply playback; a new capture/session or typed submission opens it again. A browser regression exercises the recognition-to-reply transition and next capture.
+- Production build and 25 Chrome browser scenarios passed, including all existing financial/persistence regressions. Final native-control and screenshot checks followed the last palette adjustment. Earlier unit verification remains 161 passing tests; ledger arithmetic was unchanged in this UI revision.
+
+
 ## Sketch implementation and date-aware queries — 29 November 2026
 
 This section supersedes earlier screen-layout and query-scope notes below.

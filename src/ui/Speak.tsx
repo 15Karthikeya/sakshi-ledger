@@ -1,4 +1,14 @@
 import {
+  Mic,
+  Square,
+  Send,
+  ChevronDown,
+  ChevronUp,
+  AudioLines,
+  ArrowDownLeft,
+  Plus,
+} from "lucide-react";
+import {
   useEffect,
   useMemo,
   useRef,
@@ -48,9 +58,13 @@ export default function Speak(p: Props) {
   const [expanded, setExpanded] = useState(false);
   const [following, setFollowing] = useState(true);
   const [reply, setReply] = useState<Reply | null>(null);
-  useEffect(() => {
-    if (reply?.draft) setExpanded(true);
-  }, [reply?.draft]);
+  // A manual close survives transcription, the reply and playback of this turn.
+  // Only a fresh capture/session or a new typed submission opens it again.
+  const manuallyClosed = useRef(false);
+  const openNewTurn = () => {
+    manuallyClosed.current = false;
+    setExpanded(true);
+  };
   const [stage, setStage] = useState<CaptureStage>("idle");
   const [speaking, setSpeaking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -171,9 +185,11 @@ export default function Speak(p: Props) {
     text: string,
     endedAt?: number,
     remote?: AbortSignal,
+    fromCapture = false,
   ): Promise<Reply | undefined> {
     if (processing.current) return;
     processing.current = true;
+    if (!fromCapture && !remote) openNewTurn();
     if (!remote) stopLive();
     setBusy(true);
     cancelCapture();
@@ -273,6 +289,7 @@ export default function Speak(p: Props) {
       setError(t("Mic busy"));
       return;
     }
+    openNewTurn();
     capture.current = request;
     const generation = token.current,
       mode = session.controller.listeningMode();
@@ -330,7 +347,12 @@ export default function Speak(p: Props) {
           }
           if (result.text.trim()) {
             metrics.outcome("capture_completed");
-            await process(result.text.trim(), result.speechEndedAt);
+            await process(
+              result.text.trim(),
+              result.speechEndedAt,
+              undefined,
+              true,
+            );
           } else {
             metrics.outcome("no_speech");
             session.controller.endListening();
@@ -420,6 +442,7 @@ export default function Speak(p: Props) {
     cancelCapture();
     stopSpeech();
     setError("");
+    openNewTurn();
     setLive(true);
     try {
       const { LiveVoiceSession } = await import("../voice/liveSession");
@@ -520,7 +543,8 @@ export default function Speak(p: Props) {
               : labels.tap;
   const captureActive = stage !== "idle";
   useEffect(() => {
-    if (captureActive || speaking || live || busy) setExpanded(true);
+    if (!manuallyClosed.current && (captureActive || speaking || live || busy))
+      setExpanded(true);
   }, [captureActive, speaking, live, busy]);
   const totals = useMemo(() => summarize(txs), [txs]);
   const recent = useMemo(
@@ -559,7 +583,7 @@ export default function Speak(p: Props) {
           <div className={`voice-panel ${expanded ? "expanded" : "collapsed"}`}>
             <div className="conversation-heading">
               <div>
-                <h2>{t("Your conversation")}</h2>
+                <h2>{t("Speak")}</h2>
                 <span className="conversation-state" role="status">
                   {status}
                 </span>
@@ -568,29 +592,25 @@ export default function Speak(p: Props) {
                 className={`voice-orbit ${captureActive || speaking || live ? "is-active" : ""}`}
                 aria-hidden="true"
               >
-                <i />
-                <i />
-                <i />
-                <i />
-                <i />
+                <AudioLines size={28} strokeWidth={1.5} />
               </div>
               <button
                 className="voice-expand"
                 aria-expanded={expanded}
                 aria-label={t(expanded ? "Collapse voice" : "Expand voice")}
-                onClick={() => setExpanded((v) => !v)}
+                onClick={() => {
+                  manuallyClosed.current = expanded;
+                  setExpanded(!expanded);
+                }}
               >
-                <span aria-hidden="true">{expanded ? "⌃" : "⌄"}</span>
+                {expanded ? (
+                  <ChevronUp aria-hidden="true" size={21} />
+                ) : (
+                  <ChevronDown aria-hidden="true" size={21} />
+                )}
               </button>
             </div>
-            <div
-              className={`voice-wave ${captureActive || speaking || live ? "active" : ""}`}
-              aria-hidden="true"
-            >
-              <svg viewBox="0 0 480 42" preserveAspectRatio="none">
-                <path d="M0 24 Q15 24 30 12 T60 24 T90 22 T120 10 T150 25 T180 20 T210 28 T240 12 T270 22 T300 28 T330 10 T360 24 T390 18 T420 24 T450 12 T480 24" />
-              </svg>
-            </div>
+            <div className="conversation-fade" aria-hidden="true" />
             {!expanded && (
               <p className="voice-caption">
                 {p.messages.at(-1)?.text ??
@@ -615,7 +635,7 @@ export default function Speak(p: Props) {
               {!p.messages.length && (
                 <div className="conversation-welcome">
                   <span className="welcome-symbol" aria-hidden="true">
-                    s
+                    <AudioLines size={24} />
                   </span>
                   <h3>{t("Speak naturally")}</h3>
                   <p>{t("Tell Sakshi about your work or a payment.")}</p>
@@ -772,28 +792,9 @@ export default function Speak(p: Props) {
                 }}
               >
                 {captureActive || speaking || live ? (
-                  <svg
-                    aria-hidden="true"
-                    width="20"
-                    height="20"
-                    viewBox="0 0 24 24"
-                    fill="currentColor"
-                  >
-                    <rect x="6" y="6" width="12" height="12" rx="2" />
-                  </svg>
+                  <Square aria-hidden="true" size={19} />
                 ) : (
-                  <svg
-                    aria-hidden="true"
-                    width="21"
-                    height="21"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.7"
-                  >
-                    <rect x="9" y="2" width="6" height="12" rx="3" />
-                    <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
-                  </svg>
+                  <Mic aria-hidden="true" size={21} />
                 )}
               </button>
               <label className="sr-only" htmlFor="typed-command">
@@ -813,17 +814,7 @@ export default function Speak(p: Props) {
                 disabled={inputDisabled || !typed.trim()}
                 aria-label={labels.send}
               >
-                <svg
-                  aria-hidden="true"
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                >
-                  <path d="m4 12 16-8-5 16-3-6-8-2ZM12 14l8-10" />
-                </svg>
+                <Send aria-hidden="true" size={20} />
               </button>
             </form>
             <div
@@ -857,7 +848,11 @@ export default function Speak(p: Props) {
                     className={`update-symbol ${row.type === "PAYMENT_RECEIVED" ? "payment" : ""}`}
                     aria-hidden="true"
                   >
-                    {row.type === "PAYMENT_RECEIVED" ? "↓" : "+"}
+                    {row.type === "PAYMENT_RECEIVED" ? (
+                      <ArrowDownLeft size={17} />
+                    ) : (
+                      <Plus size={17} />
+                    )}
                   </span>
                   <div>
                     <strong>

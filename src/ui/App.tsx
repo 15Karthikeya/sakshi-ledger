@@ -1,3 +1,10 @@
+import {
+  Mic,
+  NotebookTabs,
+  FileText,
+  SlidersHorizontal,
+  BookOpen,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Employer, Lang, Transaction } from "../domain/types";
 import { createSession, type Mode } from "./session";
@@ -202,18 +209,7 @@ export default function App() {
       <header className="no-print flex items-center justify-between px-5 pt-4">
         <h1 className="brand text-xl font-bold text-brand-700">
           <span className="brand-mark" aria-hidden="true">
-            <svg
-              aria-hidden="true"
-              width="25"
-              height="25"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-            >
-              <path d="M5 3h13a1 1 0 0 1 1 1v17H6a3 3 0 0 1-3-3V5a2 2 0 0 1 2-2Z" />
-              <path d="M7 3v13M3 17h16M11 7h5M11 11h5" />
-            </svg>
+            <BookOpen size={21} strokeWidth={1.7} />
           </span>
           Sakshi
         </h1>
@@ -223,19 +219,7 @@ export default function App() {
           aria-current={tab === "settings" ? "page" : undefined}
           onClick={() => setTab(tab === "settings" ? "speak" : "settings")}
         >
-          <svg
-            aria-hidden="true"
-            width="22"
-            height="22"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.7"
-          >
-            <path d="M4 7h16M4 17h16" />
-            <circle cx="9" cy="7" r="3" fill="white" />
-            <circle cx="15" cy="17" r="3" fill="white" />
-          </svg>
+          <SlidersHorizontal aria-hidden="true" size={20} strokeWidth={1.7} />
           <span>{t("Settings")}</span>
         </button>
       </header>
@@ -341,30 +325,13 @@ export default function App() {
             aria-current={tab === id}
             className={`text-base font-semibold ${tab === id ? "text-brand-700 border-t-4 border-brand-700" : "text-ink/60 border-t-4 border-transparent"}`}
           >
-            <svg
-              aria-hidden="true"
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-            >
-              {id === "speak" ? (
-                <>
-                  <rect x="9" y="2" width="6" height="12" rx="3" />
-                  <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8" />
-                </>
-              ) : id === "ledger" ? (
-                <>
-                  <path d="M4 3h16v18H4zM8 3v18M11 8h6M11 12h6M11 16h4" />
-                </>
-              ) : (
-                <>
-                  <path d="M6 2h9l4 4v16H6zM14 2v5h5M9 12h7M9 16h7" />
-                </>
-              )}
-            </svg>
+            {id === "speak" ? (
+              <Mic aria-hidden="true" size={21} />
+            ) : id === "ledger" ? (
+              <NotebookTabs aria-hidden="true" size={21} />
+            ) : (
+              <FileText aria-hidden="true" size={21} />
+            )}
             {label}
           </button>
         ))}

@@ -232,3 +232,10 @@ Only the previous structured query is included for follow-ups. Without a model,
 the bounded English/Telugu/Hindi grammar supports these date/count queries and
 asks for clarification on unsupported or ambiguous time expressions. It is not
 an unrestricted conversational language model.
+
+The revised reference palette uses #E9F5FF surfaces, restrained #4D96FF action
+accents, indigo user bubbles and sand assistant bubbles. Navigation uses a
+desaturated charcoal blue. Lucide React supplies the shared shell/voice icons.
+The curved blur above the chat is a text-exit treatment, not a waveform.
+A manual collapse persists through recognition, reply and playback of that
+capture; a fresh capture/session or typed submission opens the panel again.

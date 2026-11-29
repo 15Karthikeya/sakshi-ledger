@@ -813,6 +813,11 @@ test("sketch voice panel keeps captions when collapsed and expands for a new tur
     page.getByRole("button", { name: "Expand voice", exact: true }),
   ).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator(".voice-caption")).toBeVisible();
+  await page.screenshot({
+    path: "test-results/reference-home-collapsed.png",
+    fullPage: true,
+    animations: "disabled",
+  });
   await page.getByRole("button", { name: "Expand voice", exact: true }).click();
   await expect(page.getByRole("log")).toBeVisible();
   await page
@@ -920,7 +925,62 @@ test("sketch layouts fit phone and desktop widths without horizontal scrolling",
       await page.screenshot({
         path: `test-results/sketch-${tab}-${width}.png`,
         fullPage: true,
+        animations: "disabled",
       });
     }
   }
+});
+
+test("manual voice collapse survives recognition and reply, then fresh capture opens it", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    class Recognition {
+      onstart?: () => void;
+      start() {
+        (window as any).pendingRecognition = this;
+        this.onstart?.();
+      }
+      abort() {}
+      stop() {}
+    }
+    Object.defineProperty(window, "SpeechRecognition", { value: Recognition });
+  });
+  await english(page);
+  await page
+    .getByRole("button", { name: "Tap and speak", exact: true })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Allow", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Collapse voice", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Collapse voice", exact: true })
+    .click();
+  await page.evaluate(() => {
+    const r = (window as any).pendingRecognition;
+    r.onresult({
+      results: [[{ transcript: "How much do all employers owe me?" }]],
+    });
+    r.onend();
+  });
+  await expect(page.locator(".voice-caption")).toContainText("0");
+  await expect(
+    page.getByRole("button", { name: "Expand voice", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("log")).toBeHidden();
+  await page
+    .getByRole("button", { name: "Tap and speak", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Collapse voice", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Collapse voice", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Expand voice", exact: true }).click();
+  await expect(page.getByRole("log")).toBeVisible();
 });
