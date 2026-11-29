@@ -221,3 +221,8 @@ Atomic storage, repeat-confirmation protection, append-only corrections and priv
 - PDF uses browser print-to-PDF. Script rendering and pagination depend on browser and installed fonts.
 - The local workspace was the implementation reference. A Voice Starter repository URL was not supplied.
 - A public deployment, hackathon submission and Git push were outside the requested ZIP delivery.
+
+### Multilingual totals and voice control follow-up
+
+The three summary cards share label/amount grid rows, so wrapped Telugu/Hindi labels keep all amounts aligned. Indigo, sand and pale-blue tints identify earned, received and outstanding totals without changing their order or relying on color alone. The top audio icon and composer microphone share one consent-aware start/stop action. Tab navigation remains at the bottom at every breakpoint. Direct browser checks verified amount alignment and bottom navigation for English, Telugu and Hindi at 320, 390 and 1440 pixels.
+The three focused browser regressions passed, including the top icon opening consent/capture and manual collapse across the reply.

@@ -542,6 +542,15 @@ export default function Speak(p: Props) {
               ? t("Waiting")
               : labels.tap;
   const captureActive = stage !== "idle";
+  const handleVoiceAction = () => {
+    if (live) stopLive();
+    else if (stage === "transcribing" || stage === "permission")
+      cancelCapture();
+    else if (speaking) stopSpeech();
+    else if (p.livekit && stage === "idle") setLiveConsent(true);
+    else void listen();
+  };
+
   useEffect(() => {
     if (!manuallyClosed.current && (captureActive || speaking || live || busy))
       setExpanded(true);
@@ -584,16 +593,25 @@ export default function Speak(p: Props) {
             <div className="conversation-heading">
               <div>
                 <h2>{t("Speak")}</h2>
-                <span className="conversation-state" role="status">
+                <span
+                  id="voice-state"
+                  className="conversation-state"
+                  role="status"
+                >
                   {status}
                 </span>
               </div>
-              <div
+              <button
+                type="button"
                 className={`voice-orbit ${captureActive || speaking || live ? "is-active" : ""}`}
-                aria-hidden="true"
+                aria-label={t("Voice control")}
+                aria-describedby="voice-state"
+                aria-pressed={captureActive || speaking || live}
+                disabled={busy && !speaking}
+                onClick={handleVoiceAction}
               >
-                <AudioLines size={28} strokeWidth={1.5} />
-              </div>
+                <AudioLines aria-hidden="true" size={28} strokeWidth={1.5} />
+              </button>
               <button
                 className="voice-expand"
                 aria-expanded={expanded}
@@ -782,14 +800,7 @@ export default function Speak(p: Props) {
                 disabled={busy && !speaking}
                 aria-label={live ? t("End voice conversation") : status}
                 aria-pressed={captureActive || speaking || live}
-                onClick={() => {
-                  if (live) stopLive();
-                  else if (stage === "transcribing" || stage === "permission")
-                    cancelCapture();
-                  else if (speaking) stopSpeech();
-                  else if (p.livekit && stage === "idle") setLiveConsent(true);
-                  else void listen();
-                }}
+                onClick={handleVoiceAction}
               >
                 {captureActive || speaking || live ? (
                   <Square aria-hidden="true" size={19} />

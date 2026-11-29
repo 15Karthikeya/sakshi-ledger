@@ -2008,3 +2008,64 @@ input::placeholder {
     animation: none;
   }
 }
+/* Shared label/amount rows keep amounts aligned when translations wrap. */
+.conversation-totals {
+  grid-template-rows: auto auto;
+}
+.conversation-totals > div {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 2;
+  row-gap: 8px;
+}
+.conversation-totals strong {
+  align-self: start;
+}
+.conversation-totals > div:first-child {
+  background: #eeedf8;
+  border-color: #cdcbe2;
+}
+.conversation-totals > div:first-child span,
+.conversation-totals > div:first-child strong {
+  color: #484e80;
+}
+.conversation-totals > div:nth-child(2) {
+  background: #f3ecdf;
+  border-color: #ddd1bb;
+}
+.conversation-totals > div:nth-child(2) span,
+.conversation-totals > div:nth-child(2) strong {
+  color: #665438;
+}
+.voice-orbit {
+  display: grid;
+  place-items: center;
+}
+.voice-orbit:hover:enabled {
+  background: #d5e5f6;
+  border-color: #8caed1;
+}
+/* Keep tab switching at the bottom, including wide preview windows. */
+@media (min-width: 900px) {
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 68px minmax(0, 1fr) auto;
+  }
+  .app-shell > header {
+    grid-column: 1;
+  }
+  .app-shell > main {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .app-shell > nav {
+    grid-column: 1;
+    grid-row: 3;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 6px 12px max(6px, env(safe-area-inset-bottom));
+  }
+  .app-shell > nav button {
+    justify-content: center;
+  }
+}

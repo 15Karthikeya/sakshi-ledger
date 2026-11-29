@@ -948,7 +948,7 @@ test("manual voice collapse survives recognition and reply, then fresh capture o
   });
   await english(page);
   await page
-    .getByRole("button", { name: "Tap and speak", exact: true })
+    .getByRole("button", { name: "Voice control", exact: true })
     .click();
   await page
     .getByRole("dialog")
@@ -983,4 +983,36 @@ test("manual voice collapse survives recognition and reply, then fresh capture o
     .click();
   await page.getByRole("button", { name: "Expand voice", exact: true }).click();
   await expect(page.getByRole("log")).toBeVisible();
+});
+
+test("translated totals align and bottom tabs remain visible", async ({
+  page,
+}) => {
+  await english(page);
+  for (const lang of ["en-IN", "te-IN", "hi-IN"]) {
+    await page.evaluate(
+      (lang) => localStorage.setItem("sakshi.lang", lang),
+      lang,
+    );
+    await page.reload();
+    await expect(page.locator(".conversation-totals strong")).toHaveCount(3);
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      const positions = await page
+        .locator(".conversation-totals strong")
+        .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().top));
+      expect(Math.max(...positions) - Math.min(...positions)).toBeLessThan(1);
+      const nav = await page.locator(".app-shell > nav").boundingBox();
+      expect(nav!.y + nav!.height).toBeLessThanOrEqual(845);
+      expect(nav!.y).toBeGreaterThan(700);
+      expect(
+        await page
+          .locator(".conversation-totals > div")
+          .evaluateAll(
+            (els) =>
+              new Set(els.map((e) => getComputedStyle(e).backgroundColor)).size,
+          ),
+      ).toBe(3);
+    }
+  }
 });
