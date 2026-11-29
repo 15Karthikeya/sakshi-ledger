@@ -46,23 +46,66 @@ See [integration boundaries](docs/VOICE_INTEGRATION.md) and
 
 ## Configure the native voice runtime
 
-Use a running LiveKit server/project. This repo does not install another copy.
-The root `.env` (from `.env.example`) supplies the matching LiveKit URL/key/secret
-and `LIVEKIT_ENABLED=true` to Sakshi's Node token issuer. Restart `npm run dev`.
-The issuer remains development-only; public deployment requires authenticated
-user/room authorization. LiveKit room membership is not production business auth.
+The ready-to-edit examples select **Sarvam STT + Groq LLM + Sarvam TTS**.
+There are two private environment files:
 
-In a second terminal:
+| File | What to configure |
+| --- | --- |
+| Root `.env` | Set `LIVEKIT_ENABLED=true`; matching LiveKit URL/key/secret |
+| `voice-runtime/.env` | Paste `SARVAM_API_KEY` and `GROQ_API_KEY`; matching LiveKit URL/key/secret |
+
+Copy examples only if private files do not already exist:
 
 ```powershell
+# From the sakshi-ledger root
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+if (!(Test-Path voice-runtime/.env)) { Copy-Item voice-runtime/.env.example voice-runtime/.env }
+```
+
+Both examples include `ws://localhost:7880`, `devkey` and `secret`, the public
+**local development** values used by `livekit-server --dev`. These are not your
+Sarvam/Groq keys and must not be used on a publicly exposed server. No LiveKit
+Cloud account is required for local testing. Keep `AGENT_NAME=sakshi-voice` in the
+worker because Sakshi explicitly dispatches that name. The root token issuer is
+development-only; public deployment requires authenticated room authorization.
+
+One-time setup (Windows, from the repository root):
+
+```powershell
+npm ci
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-local-livekit.ps1
 cd voice-runtime
 uv sync --locked --group dev
-# Only if you do not already have a private file:
-if (!(Test-Path .env)) { Copy-Item .env.example .env }
-# Configure actual provider credentials, endpoints and accessible models in .env.
 uv run python -m app.main download-files
+uv run python -m app.cli providers doctor --offline
+cd ..
+```
+
+The installer is reused from Voice-Starter and checks the official release SHA-256.
+An offline doctor pass validates configuration, not provider account access or audio.
+Then keep **three PowerShell terminals** open:
+
+```powershell
+# Terminal 1 - repository root
+.\.local\livekit\livekit-server.exe --dev --config livekit.local.yaml
+```
+
+```powershell
+# Terminal 2 - repository root
+cd voice-runtime
 uv run python -m app.main dev
 ```
+
+```powershell
+# Terminal 3 - repository root
+npm run dev
+```
+
+Open http://localhost:5173, click voice and allow microphone access. Allow is
+remembered on this browser; ending the conversation stops microphone capture.
+Restart the relevant process after changing its `.env`. The worker CLI currently
+does not hot-reload Python changes. Do not run a second LiveKit server on the same
+ports. A connection error is not proof that a provider key is invalid.
 
 Python 3.13 and uv are required for the worker. No Voice-Starter repository or its
 commit history is needed to run Sakshi. The copied subset is self-contained.
@@ -73,7 +116,8 @@ readback require their corresponding speech credentials.
 Provider selection can use `STT_PROVIDER`, `LLM_PROVIDER`, `TTS_PROVIDER`, models,
 languages and voices, or reviewed YAML profiles. Restart the worker/new session
 after a change. The application remains Sakshi; starter demo UI, examples,
-PostgreSQL/Redis, MCP services and installers are not part of this integration.
+PostgreSQL/Redis and MCP services are not part of this integration.
+The optional local LiveKit installer is included only for Windows development.
 
 The default Sarvam path uses `saaras:v4`/`codemix` and native streaming `bulbul:v3`
 with `shubh`. The pinned 1.8.12 plugin supports both constructors and Telugu,
