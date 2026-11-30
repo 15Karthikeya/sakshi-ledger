@@ -8,10 +8,48 @@ from livekit.agents.llm import ChatContext, FunctionCall, FunctionCallOutput
 
 from app.services.llm_budget import (
     BudgetUnavailable,
+    ContextTooLarge,
     ProviderBudget,
+    QuotaUnavailable,
+    active_reservation,
     reset_seconds,
     working_context,
 )
+
+
+def test_provider_header_and_local_reservations_are_not_counted_twice():
+    quota = ProviderBudget()
+    entry = quota.reserve(3000, 8000)
+    token = active_reservation.set(entry)
+    try:
+        asyncio.run(quota.response(SimpleNamespace(status_code=200, headers={
+            "x-ratelimit-remaining-tokens": "5000", "x-ratelimit-reset-tokens": "60s",
+        })))
+    finally:
+        active_reservation.reset(token)
+    assert quota.available(8000) == 5000
+    quota.reserve(4000, 8000)
+    assert quota.available(8000) == 1000
+
+
+def test_confirmed_cached_usage_releases_local_reservation_only_once():
+    quota = ProviderBudget()
+    entry = quota.reserve(4000, 8000)  # Never predict a cache hit.
+    quota.reconcile(entry, 900, cached_tokens=2100)
+    quota.reconcile(entry, 900, cached_tokens=2100)
+    assert quota.available(8000) == 7100
+
+
+def test_capacity_exhaustion_has_a_deadline_but_oversize_is_a_different_error():
+    quota = ProviderBudget()
+    quota.reserve(7000, 8000)
+    with pytest.raises(QuotaUnavailable) as exhausted:
+        quota.reserve(2000, 8000)
+    assert exhausted.value.retry_at > 0
+    chat = ChatContext()
+    chat.add_message(role="user", content="Do not truncate this input " * 1000)
+    with pytest.raises(ContextTooLarge):
+        working_context(chat, [], 1000, 768)
 
 
 def test_working_budget_keeps_current_evidence_and_tool_pairs_without_mutating_memory():
@@ -152,7 +190,7 @@ def test_real_instructions_and_tools_leave_room_for_seven_short_exchanges():
 
 
 def test_native_node_failure_keeps_request_without_replay():
-    from unittest.mock import patch
+    from unittest.mock import AsyncMock, patch
 
     from livekit.agents import Agent, APIConnectionError
 
@@ -168,10 +206,10 @@ def test_native_node_failure_keeps_request_without_replay():
         raise APIConnectionError("test-only timeout")
 
     async def check():
-        bridge = SimpleNamespace(turn_id="turn", unavailable_turns=set())
+        bridge = SimpleNamespace(turn_id="turn", unavailable_turns=set(), call=AsyncMock(return_value={"announce": True}))
         agent = SimpleNamespace(
             voice_config=SimpleNamespace(
-                observability=ObservabilitySettings(), llm=None
+                observability=ObservabilitySettings(), llm=SimpleNamespace(provider="groq"), tts=SimpleNamespace(language="en-IN")
             ),
             bridge=bridge,
             llm_calls={},
@@ -187,7 +225,7 @@ def test_native_node_failure_keeps_request_without_replay():
             ]
         assert calls == [True]
         assert chunks[0] == "Partial reply. "
-        assert "request and draft are kept" in chunks[-1]
+        assert "continue your request" in chunks[-1]
         assert bridge.unavailable_turns == {"turn"}
         assert quota.available(8000) < 8000  # Unknown billing stays reserved.
 

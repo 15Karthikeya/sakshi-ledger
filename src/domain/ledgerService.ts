@@ -12,6 +12,8 @@ export interface CommitInput {
   commandId: string;
   employerId: string;
   date: string;
+  earnedDate?: string;
+  receivedDate?: string;
   earnedPaise?: number;
   paidPaise?: number;
   work?: string;
@@ -91,6 +93,9 @@ export class LedgerService {
       throw new Error("Invalid command or date");
     if (!(await this.employers()).some((e) => e.id === input.employerId))
       throw new Error("Employer not found");
+    for (const date of [input.earnedDate, input.receivedDate])
+      if (date !== undefined && (!validDate(date) || date > this.today()))
+        throw new Error("Invalid financial date");
     const { earnedPaise, paidPaise } = input;
     if (earnedPaise !== undefined && !isPaise(earnedPaise))
       throw new Error("Invalid earned amount");
@@ -136,7 +141,7 @@ export class LedgerService {
         type: "WORK_LOGGED",
         amountPaise: earnedPaise,
         work: input.work || "Work",
-        effectiveDate: input.date,
+        effectiveDate: input.earnedDate ?? input.date,
       });
     if (paidPaise !== undefined)
       txs.push({
@@ -144,7 +149,7 @@ export class LedgerService {
         id: `${input.commandId}:pay`,
         type: "PAYMENT_RECEIVED",
         amountPaise: paidPaise,
-        effectiveDate: input.date,
+        effectiveDate: input.receivedDate ?? input.date,
       });
 
     summarize([...all, ...txs]); // reject aggregate overflow before persisting any rows

@@ -329,8 +329,9 @@ export class VoiceSession {
     return result;
   }
   async sendText(text: string, id: string = crypto.randomUUID(), resume = false) {
-    if (!text.trim() || text.length > 1000 || !id || id.length > 100) throw new Error("Invalid input");
-    if (resume) this.responseGeneration++;
+    if (!text.trim() || text.length > 4000 || !id || id.length > 100) throw new Error("Invalid input");
+    this.lastTurn = id;
+    this.responseGeneration++;
     const result = JSON.parse(
       await this.rpc("voice.text", JSON.stringify({ text, id, ...(resume ? { resume: true } : {}) })),
     );

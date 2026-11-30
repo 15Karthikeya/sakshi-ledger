@@ -255,6 +255,12 @@ tool schemas, working history and the completion reserve. Context is compacted
 again on **every** native LLM request, including tool continuations. Local `tiktoken` uses GPT-OSS's `o200k_harmony` BPE for serialized
 messages and schemas, with 256 tokens reserved for provider chat/tool framing.
 Provider stream usage replaces reservations with actual input/output totals.
+For Groq, confirmed cached input is excluded from the local TPM charge; reasoning
+is already included in completion. Cache hits are never assumed at admission.
+See [Groq cached-token accounting](https://console.groq.com/docs/prompt-caching).
+Remaining-token headers are compared against only reservations not already covered
+by their snapshot, avoiding double subtraction. Provider headers are authoritative;
+we do not invent cached-token refunds to a header that might already reflect them.
 Other configured models use this tokenizer as an estimate; provider usage is
 authoritative. Tokenizer data is downloaded with existing setup assets, never
 during a voice turn. Oversized
@@ -266,9 +272,18 @@ Full available device history and drafts are independent of the working copy;
 Every continuation reserves tokens. Unknown usage after cancellation/failure keeps
 the reservation for 60 seconds. Provider remaining/reset headers and Retry-After
 are respected; 429 does not trigger an immediate retry or background inference.
-Temporary failures keep the transport alive and mark the original request failed
-and resumable using **Continue request**. Recovery never automatically replays
-financial tools. A local SQLite ledger retains only token counts, timestamps and quota headers
+Temporary failures keep the transport alive and retain the original request.
+A single foreground recovery timer respects provider cooldown/reset deadlines or
+the local reservation expiry, with at most two automatic continuations per request.
+A concise Telugu/Hindi/English notice is spoken without another inference call;
+repeat announcements are suppressed, with one final notice after exhaustion.
+Oversized context asks for a narrower request; permanent/configuration errors do
+not enter the quota retry path. Retry/Continue remains an optional fallback.
+New input, explicit stop, hidden/inactive screens and notebook/account changes
+cancel or suspend scheduled work. Reconnection restores context/output without
+automatically publishing the microphone. Recovery reconciles accepted writes,
+returns actual saved receipts, invalidates old authorization, and refuses to
+recreate known operation IDs. No financial tool call is automatically replayed. A local SQLite ledger retains only token counts, timestamps and quota headers
 under a hashed provider identity, preserving cooldown/reservations across native
 reconnections and worker restarts. Separate hosts do not share this ledger;
 provider headers/429 remain authoritative for account-wide limits.
@@ -307,3 +322,52 @@ See [conversation boundaries and verification limits](docs/CONVERSATION.md).
 Local Docker Desktop voice uses LiveKit TCP media on port 7881 by default to
 avoid unreliable host-to-container UDP paths. Set `LIVEKIT_FORCE_TCP=false`
 to restore UDP candidates. This affects transport only, not model selection.
+
+
+## Conversational reliability follow-up (implementation, not end-to-end verification)
+
+The native controlled-review path also speaks verified terminal receipts directly
+when `finalResponse=true` and the result fully answers the request. Saves,
+cancellations and complete balance/statement answers skip a redundant model
+continuation. The flag changes delivery only: it cannot authorize, calculate or
+claim a financial result. Additional intentions/reasoning still use the native
+LLM loop. Schemas retain stable ordering and omit redundant titles/legacy hints;
+model-facing snapshots omit request receipts, employer metadata and duplicate
+active-task details. Explicit history pages contain only needed record fields.
+Full available notebook memory remains separate from this working projection.
+
+`deferReview` preserves independent intentions before presenting one final review
+at a time. Origin-turn IDs distinguish related pending work from unrelated tasks.
+`earnedDate` and `receivedDate` allow different work/payment dates in one atomic
+write and review; both dates appear in the existing review card. `dailyRate` and
+`workDays` are multiplied by deterministic integer-paise logic. Duplicate checks
+match amounts, effective dates, type and relevant work facts, rather than treating
+all same-day entries as duplicates. Exact repeats still require clarification.
+Employer changes to committed records still need safe reversal/replacement.
+
+Native TTS failure retains valid text and permits one audio-only retry for the
+same current turn, without regenerating an answer or financial operation. A review
+is never considered audibly presented when audio failed. Empty recognized turns
+ask for repetition; inputs up to 4,000 characters retain their full authorization
+evidence. Larger speech requests receive a localized request to split the input.
+The existing panel-collapse preference and anchored scroll behavior are retained.
+Obsolete typed/voice responses cannot navigate or overwrite a newer request.
+
+No tests, builds, lint runs, browser automation, benchmarks or paid provider calls
+were executed for this follow-up. Regression code was added/updated for later use.
+The previous 14-test result belongs to the earlier implementation, not this change.
+
+Manual verification must cover multilingual clarification and mixed-script speech;
+seven-turn references; several intentions and interrupted reviews; split dates,
+daily-rate totals and legitimate repeat payments; confirmed cached usage and quota
+headers; cooldown recovery with new input/account switching; connection loss before
+and after admission/commit; TTS loss with text preserved; and panel/scroll behavior.
+
+Limits remain: two automatic recovery attempts, bounded tool steps/tasks/history,
+no persistent unrestricted transcripts, and no shared quota ledger across separate
+hosts. Provider chat-template framing and other providers' tokenizers remain
+estimates; stale provider headers may conservatively delay admission. A request
+that never reached notebook admission may need spoken repetition. Recovering an
+already known financial intention cannot silently create previously unprepared
+intentions; those require clarification. Browser autoplay restrictions and permanent
+speech-provider failures may leave a valid response visible without audio.

@@ -8,20 +8,27 @@ from app.tools.base import Schema, ToolDefinition
 
 
 class ContextInput(Schema):
+    task_offset: int = Field(default=0, ge=0, le=100000, description="Page suspended task identities using nextTaskOffset.")
     history_offset: int | None = Field(default=None, ge=0, le=100000,
                                       description="Read one older conversation page instead of notebook facts.")
     offset: int = Field(default=0, ge=0, le=100000)
-    limit: int = Field(default=20, ge=1, le=50)
+    limit: int = Field(default=6, ge=1, le=50)
     search: str = Field(default="", max_length=100)
 
 
 class Command(Schema):
+    dailyRate: str | None = Field(default=None, pattern=r"^(?:0|[1-9]\d{0,12})(?:\.\d{1,2})?$")
+    workDays: int | None = Field(default=None, ge=1, le=3660)
+    deferReview: bool | None = Field(default=None, description="Preserve this intention without offering its review yet; prepare other independent intentions first.")
+    finalResponse: bool | None = Field(default=None, description="True only when this verified result fully answers ALL current intentions and no explanation or further tool action is needed.")
+    earnedDate: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    receivedDate: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     reviewWhenReady: bool | None = Field(default=None, description="Legacy optional hint; complete proposals automatically return their final financial review. Omit this field.")
     turnId: str = Field(min_length=1, max_length=100, description="Exact current user turnId from notebook state; never invent it.")
     draftId: str | None = Field(default=None, max_length=100)
     revision: int | None = Field(default=None, ge=1)
     reviewId: str | None = Field(default=None, max_length=100)
-    evidence: str | None = Field(default=None, max_length=1000, description="For respond_to_review only: exact ENTIRE current user input, not a selective quote.")
+    evidence: str | None = Field(default=None, max_length=4000, description="For respond_to_review only: exact ENTIRE current user input, not a selective quote.")
     decision: Literal["approve", "reject"] | None = None
     recordId: str | None = Field(default=None, max_length=100)
     clear: list[Literal["earned", "received", "employer", "work"]] | None = None

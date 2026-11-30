@@ -10,9 +10,10 @@ import { formatINR } from "../domain/money";
 import { messages } from "../i18n/messages";
 
 type Draft = {
+  originTurnId?: string;
   id: string; version: number; status: "incomplete" | "review" | "saving" | "saved" | "cancelled" | "uncertain";
   employerId?: string; employerName?: string; earnedPaise?: number; paidPaise?: number;
-  date: string; work?: string; recordId?: string; reversal?: boolean;
+  date: string; earnedDate?: string; receivedDate?: string; work?: string; recordId?: string; reversal?: boolean;
   duplicateDecision?: "another" | "replace"; duplicateIds?: string[];
   needsDate?: boolean;
   unresolved?: Command["uncertainty"];
@@ -45,6 +46,7 @@ export class NotebookState {
   private pendingTools = 0;
   private receipts = new Map<string, TurnReceipt>();
   private order = 0;
+  private recoveringTurn = false;
   private listeners = new Set<() => void>();
   private revision = 0;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -67,14 +69,62 @@ export class NotebookState {
     const receipt = this.receipts.get(id);
     if (!receipt) return;
     receipt.responseId = undefined;
+    receipt.retryAt = undefined;
     this.setStatus(id, "completed", false);
     this.endInput();
   }
-  failedSend(id: string) {
+  failure(id: string, reason: NonNullable<TurnReceipt["failure"]>, retryAt?: number) {
+    const receipt = this.receipts.get(id);
+    if (!receipt || this.turn?.id !== id || !receipt.resumable) return { announce: false };
+    const exhausted = (receipt.recoveryAttempts ?? 0) >= 2;
+    const announce = !receipt.failureAnnounced || exhausted || (["context", "permanent"].includes(reason) && receipt.failure !== reason);
+    receipt.failureAnnounced = true;
+    receipt.failure = reason;
+    receipt.retryAt = retryAt;
+    this.setStatus(id, receipt.committing ? "uncertain" : "failed", true);
+    return { announce, exhausted };
+  }
+  automaticRecovery() {
+    const receipt = this.recovery();
+    if (!receipt || receipt.retryAt === undefined || (receipt.recoveryAttempts ?? 0) >= 2 ||
+        this.inputPending || this.pendingTools || ["context", "permanent"].includes(receipt.failure ?? "")) return;
+    return receipt;
+  }
+  claimRecovery(id: string) {
+    const request = this.automaticRecovery();
+    if (!request || request.id !== id || request.retryAt! > Date.now()) return false;
+    const receipt = this.receipts.get(id)!;
+    receipt.recoveryAttempts = (receipt.recoveryAttempts ?? 0) + 1;
+    receipt.retryAt = undefined;
+    this.changed();
+    return true;
+  }
+  async recoveredReceipt(id: string): Promise<Reply | undefined> {
+    await this.context(); // Serializes behind, and reconciles, accepted writes.
+    const receipt = this.receipts.get(id);
+    if (!receipt?.draftId) return;
+    const d = this.drafts.get(receipt.draftId);
+    if (d?.status !== "saved" || !this.financialComplete(receipt)) return;
+    const saved = (await this.ledger.transactions()).filter(row => row.commandId === d.id);
+    if (!saved.length) return;
+    return { say: messages(this.lang()).saved(""), phase: "COMPLETED", expectsAnswer: false,
+      turnId: id, saved, alreadySaved: true };
+  }
+  recoveryContext(id: string) {
+    const receipt = this.receipts.get(id);
+    return { authorization: "fresh_review_required", operations: (receipt?.draftIds ?? []).flatMap(key => {
+      const draft = this.drafts.get(key);
+      return draft ? [{ id: draft.id, revision: draft.version, status: draft.status,
+        employerName: draft.employerName, earnedPaise: draft.earnedPaise, paidPaise: draft.paidPaise,
+        date: draft.date, earnedDate: draft.earnedDate, receivedDate: draft.receivedDate }] : [];
+    }) };
+  }
+  failedSend(id: string, permanent = false) {
     const receipt = this.receipts.get(id);
     if (receipt && !["completed", "awaiting_clarification", "awaiting_authorization"].includes(receipt.status))
       this.setStatus(id, receipt.status === "submitted" ? "failed" : receipt.committing ? "uncertain" : "interrupted", true);
     this.endInput();
+    if (receipt?.resumable) { receipt.failure = permanent ? "permanent" : "network"; receipt.retryAt = permanent ? undefined : Date.now() + 2000; this.changed(); }
   }
   async admission(id: string, text: string, resume: boolean) {
     if (!resume) {
@@ -104,11 +154,16 @@ export class NotebookState {
     const receipt = this.receipts.get(id);
     if (receipt) { receipt.status = status; receipt.resumable = resumable; this.changed(); }
   }
+  private financialComplete(receipt: TurnReceipt) {
+    const ids = receipt.draftIds ?? (receipt.draftId ? [receipt.draftId] : []);
+    return ids.length > 0 && ids.every(id => ["saved", "cancelled"].includes(this.drafts.get(id)?.status ?? ""));
+  }
   disconnected() {
     for (const receipt of this.receipts.values()) {
       if (["submitted", "accepted", "processing"].includes(receipt.status)) {
         receipt.status = receipt.committing ? "uncertain" : "interrupted";
         receipt.resumable = true;
+        receipt.failure = "network"; receipt.retryAt = Date.now() + 2000;
       }
     }
     this.invalidate();
@@ -124,7 +179,7 @@ export class NotebookState {
     if (!receipt || receipt.responseId !== responseId) return;
     const obsolete = this.turn?.id !== turnId;
     items.forEach((item, part) => this.remember({ ...item, role: "assistant", turnId, responseId, part, interrupted: obsolete || status !== "completed" || item.interrupted }));
-    const committed = receipt.draftId && this.drafts.get(receipt.draftId)?.status === "saved";
+    const committed = this.financialComplete(receipt);
     if (committed) { this.setStatus(turnId, "completed", false); return; }
     if (obsolete) { this.setStatus(turnId, receipt.committing ? "uncertain" : "interrupted", false); return; }
     const active = receipt.draftId ? this.drafts.get(receipt.draftId) : undefined;
@@ -184,7 +239,7 @@ export class NotebookState {
     if (d?.status === "review") d.status = "incomplete";
   }
   private retireDraftRequests(id: string) {
-    for (const receipt of this.receipts.values()) if (receipt.draftId === id && !receipt.committing) {
+    for (const receipt of this.receipts.values()) if ((receipt.draftIds ?? [receipt.draftId]).includes(id) && !receipt.committing && this.financialComplete(receipt)) {
       receipt.status = "completed"; receipt.resumable = false;
     }
   }
@@ -194,7 +249,7 @@ export class NotebookState {
   }
   remember(message: MemoryMessage) {
     const index = this.memory.findIndex(m => m.id === message.id);
-    const value = { ...message, text: message.text.slice(0, 2000), createdAt: message.createdAt ?? this.memory[index]?.createdAt ?? this.now().getTime() };
+    const value = { ...message, text: message.role === "user" ? message.text : message.text.slice(0, 2000), createdAt: message.createdAt ?? this.memory[index]?.createdAt ?? this.now().getTime() };
     if (index < 0) this.memory.push(value); else this.memory[index] = value;
     this.memory.sort((a, b) => {
       const left = this.receipts.get(a.turnId ?? a.id)?.order ?? 0;
@@ -208,7 +263,7 @@ export class NotebookState {
   history(offset = 0) {
     const rows: MemoryMessage[] = [];
     for (const row of this.memory.slice(offset, offset + 10)) {
-      if (new TextEncoder().encode(JSON.stringify([...rows, row])).length > 12000) break;
+      if (new TextEncoder().encode(JSON.stringify([...rows, row])).length > 14000) break;
       rows.push(row);
     }
     return { messages: rows, nextOffset: offset + rows.length < this.memory.length ? offset + rows.length : undefined };
@@ -223,6 +278,9 @@ export class NotebookState {
         if (["accepted", "processing"].includes(previous.status)) previous.status = previous.committing ? "uncertain" : "interrupted";
       }
     }
+    receipt.retryAt = undefined;
+    receipt.failure = undefined;
+    this.recoveringTurn = resume;
     if (resume) this.supersedeReview();
     this.epoch++;
     // An offer is eligible for exactly the next actual user turn. Queries,
@@ -261,10 +319,10 @@ export class NotebookState {
   }
   view(): DraftView | undefined {
     const d = this.active ? this.drafts.get(this.active) : undefined;
-    return d ? { id: d.id, version: d.version, status: d.status, employerName: d.employerName,
+    return d ? { id: d.id, originTurnId: d.originTurnId, version: d.version, status: d.status, employerName: d.employerName,
       earnedPaise: d.earnedPaise, paidPaise: d.paidPaise,
       operation: d.reversal ? "reversal" : d.recordId ? "correction" : "entry", original: d.original,
-      deltaPaise: (d.earnedPaise ?? 0) - (d.paidPaise ?? 0), date: d.date, work: d.work } : undefined;
+      deltaPaise: (d.earnedPaise ?? 0) - (d.paidPaise ?? 0), date: (d.earnedPaise !== undefined ? d.earnedDate : d.receivedDate) ?? d.date, earnedDate: d.earnedDate, receivedDate: d.receivedDate, work: d.work } : undefined;
   }
   async context() {
     await this.queue; // Reconcile accepted writes before deciding to resume them.
@@ -274,7 +332,7 @@ export class NotebookState {
       if (committed.some(t => t.commandId === draft.id)) {
         if (draft.status !== "saved") reconciled = true;
         draft.status = "saved";
-        for (const receipt of this.receipts.values()) if (receipt.draftId === draft.id) {
+        for (const receipt of this.receipts.values()) if (receipt.draftId === draft.id && this.financialComplete(receipt)) {
           receipt.committing = false; receipt.status = "completed"; receipt.resumable = false;
         }
       } else if (draft.status === "uncertain") {
@@ -289,8 +347,8 @@ export class NotebookState {
     return { conversationId: this.conversationId, today: this.ledger.today(), lang: this.lang(),
       employers: await this.ledger.employers(), draft: this.view(),
       tasks: [...this.drafts.values()].filter(d => !["saved", "cancelled"].includes(d.status)).map(d => ({
-        id: d.id, revision: d.version, status: d.status, employerName: d.employerName?.slice(0, 40),
-        date: d.date, earnedPaise: d.earnedPaise, paidPaise: d.paidPaise,
+        id: d.id, originTurnId: d.originTurnId, revision: d.version, status: d.status, employerName: d.employerName?.slice(0, 40),
+        date: d.date, earnedDate: d.earnedDate, receivedDate: d.receivedDate, earnedPaise: d.earnedPaise, paidPaise: d.paidPaise,
       })), query: this.query, referenceEmployerId: this.referenceEmployerId,
       missing: this.active ? this.missing(this.drafts.get(this.active)!) : [],
       turnId: this.turn?.id, offeredReview: this.reviewView()?.canRespond && this.turn?.review ? {
@@ -331,6 +389,9 @@ export class NotebookState {
   }
   private async apply(c: Command, turn: string, epoch: number, signal?: AbortSignal): Promise<Reply> {
     const check = () => this.ensure(turn, epoch, signal);
+    if (this.recoveringTurn && ["prepare_entry", "reverse_entry"].includes(c.operation) &&
+        this.receipts.get(turn)?.draftIds?.length)
+      throw new NotebookError("Recovery must inspect or resume existing operation IDs, never recreate them. Ask about any unprepared intention separately.");
     const employers = await this.ledger.employers(); check();
     const all = await this.ledger.transactions(); check();
     const m = messages(this.lang());
@@ -360,7 +421,7 @@ export class NotebookState {
         const rows = all.filter(r => (!ids || ids.includes(r.employerId)) && (!q.from || r.effectiveDate >= q.from) && r.effectiveDate <= (q.to ?? this.ledger.today()))
           .sort((a, b) => b.effectiveDate.localeCompare(a.effectiveDate) || b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
         // Explicit paged history is projected separately by the gateway.
-        const offset = c.offset ?? 0, limit = c.limit ?? 20;
+        const offset = c.offset ?? 0, limit = c.limit ?? 6;
         return this.answer(result.say, { queryResult: result, history: rows.slice(offset, offset + limit), historyOffset: offset,
           historyNextOffset: offset + limit < rows.length ? offset + limit : undefined, historyTruncated: offset + limit < rows.length });
       }
@@ -410,7 +471,7 @@ export class NotebookState {
         throw new NotebookError("An unfinished draft exists. Revise its ID/revision; set newTask only for a genuinely separate intention");
       if ([...this.drafts.values()].filter(x => !["saved", "cancelled"].includes(x.status)).length >= 16)
         throw new NotebookError("Finish or cancel an unfinished draft first");
-      d = { id: this.uuid(), version: 1, status: "incomplete", date: c.date ?? this.ledger.today(), reversal: c.operation === "reverse_entry" };
+      d = { id: this.uuid(), originTurnId: turn, version: 1, status: "incomplete", date: c.date ?? this.ledger.today(), reversal: c.operation === "reverse_entry" };
     } else {
       if (!d || !c.draftId || c.revision !== d.version || ["saved", "cancelled"].includes(d.status))
         throw new NotebookError("Use the current draft ID and revision");
@@ -433,15 +494,27 @@ export class NotebookState {
       if (key === "employer") { delete d.employerId; delete d.employerName; }
     }
     if (c.earned !== undefined) d.earnedPaise = decimalPaise(c.earned);
+    if (c.dailyRate !== undefined && c.workDays !== undefined) {
+      const amount = decimalPaise(c.dailyRate) * c.workDays;
+      if (!Number.isSafeInteger(amount) || amount <= 0) throw new NotebookError("Invalid work total");
+      d.earnedPaise = amount;
+      if (!c.work) d.work = `${c.workDays} × ${formatINR(decimalPaise(c.dailyRate))}`;
+    }
     if (c.received !== undefined) d.paidPaise = decimalPaise(c.received);
     if (c.amount !== undefined) throw new NotebookError("Clarify whether the amount was earned or actually received");
     if (c.work !== undefined) d.work = c.work;
-    if (c.date !== undefined) d.date = c.date;
+    if (c.date !== undefined) { d.date = c.date; d.earnedDate = undefined; d.receivedDate = undefined; }
+    if (c.earnedDate !== undefined) d.earnedDate = c.earnedDate;
+    if (c.receivedDate !== undefined) d.receivedDate = c.receivedDate;
     if (c.uncertainty === "date") d.needsDate = true;
-    else if (c.date !== undefined) d.needsDate = false;
+    else if (c.date !== undefined ||
+        ((c.earnedDate !== undefined || c.receivedDate !== undefined) &&
+          (d.earnedPaise === undefined || d.earnedDate !== undefined) &&
+          (d.paidPaise === undefined || d.receivedDate !== undefined))) d.needsDate = false;
     if (c.uncertainty && c.uncertainty !== "date") d.unresolved = c.uncertainty;
-    else if ([c.employerId, c.employerName, c.earned, c.received, c.date, c.recordId].some(v => v !== undefined)) d.unresolved = undefined;
-    if (!validDate(d.date) || d.date > this.ledger.today()) throw new NotebookError("Invalid financial date");
+    else if ([c.employerId, c.employerName, c.earned, c.received, c.dailyRate, c.date, c.recordId].some(v => v !== undefined)) d.unresolved = undefined;
+    for (const date of [d.date, d.earnedDate, d.receivedDate])
+      if (date !== undefined && (!validDate(date) || date > this.ledger.today())) throw new NotebookError("Invalid financial date");
     if (c.recordId) {
       const record = all.find(r => r.id === c.recordId);
       if (!record || record.type === "REVERSAL" || record.type === "CORRECTION" || all.some(r => r.correctsId === record.id && r.type === "REVERSAL"))
@@ -462,7 +535,7 @@ export class NotebookState {
     if (changed && this.drafts.has(d.id)) { d.version++; d.status = "incomplete"; this.review = undefined; }
     check(); this.active = d.id; this.drafts.set(d.id, d);
     const receipt = this.receipts.get(turn);
-    if (receipt) receipt.draftId = d.id;
+    if (receipt) { receipt.draftId = d.id; receipt.draftIds = [...new Set([...(receipt.draftIds ?? []), d.id])]; }
     if (this.drafts.size > 64) {
       const oldest = [...this.drafts.values()].find(x => x.id !== d!.id && ["saved", "cancelled"].includes(x.status));
       if (oldest) this.drafts.delete(oldest.id);
@@ -470,11 +543,12 @@ export class NotebookState {
     if (d.employerId) this.referenceEmployerId = d.employerId;
     // A complete proposal always gets one final review. The former
     // reviewWhenReady hint remains accepted for wire compatibility.
-    if (this.missing(d).length)
+    if (this.missing(d).length || c.deferReview)
       return this.answer();
     const reversed = new Set(all.filter(r => r.type === "REVERSAL").map(r => r.correctsId));
-    const duplicates = all.filter(r => r.employerId === d!.employerId && r.effectiveDate === d!.date && !reversed.has(r.id) &&
-      ((r.type === "WORK_LOGGED" && d!.earnedPaise !== undefined) || (r.type === "PAYMENT_RECEIVED" && d!.paidPaise !== undefined)) && r.id !== d!.recordId);
+    const duplicates = all.filter(r => r.employerId === d!.employerId && !reversed.has(r.id) &&
+      ((r.type === "WORK_LOGGED" && r.amountPaise === d!.earnedPaise && r.effectiveDate === (d!.earnedDate ?? d!.date) && (!d!.work || r.work === d!.work)) ||
+       (r.type === "PAYMENT_RECEIVED" && r.amountPaise === d!.paidPaise && r.effectiveDate === (d!.receivedDate ?? d!.date))) && r.id !== d!.recordId);
     if (duplicates.length && d.duplicateDecision !== "another") {
       d.duplicateIds = duplicates.map(r => r.id);
       return this.answer("", { history: duplicates.slice(0, 20) });
@@ -488,9 +562,11 @@ export class NotebookState {
     const prefix = original ? `${ui(this.lang())(d.reversal ? "Reversal" : "Correction")}: ${employerName}, ${ui(this.lang())(original.type === "PAYMENT_RECEIVED" ? "Received" : "Earned")}, ${formatINR(original.amountPaise)} (${original.effectiveDate}). ` : "";
     const reviewText = d.reversal ? `${prefix}${d.employerName}. ${ui(this.lang())("Please confirm")}` : prefix + m.confirm({ name: employerName,
       earned: d.earnedPaise, paid: d.paidPaise, delta: (d.earnedPaise ?? 0) - (d.paidPaise ?? 0),
-      date: d.date, today: this.ledger.today(), yesterday: addDays(this.ledger.today(), -1) });
-    this.review.text = reviewText;
-    return this.answer(reviewText, { reviewId: this.review.id });
+      date: (d.earnedPaise !== undefined ? d.earnedDate : d.receivedDate) ?? d.date, today: this.ledger.today(), yesterday: addDays(this.ledger.today(), -1) });
+    const splitDates = d.earnedPaise !== undefined && d.paidPaise !== undefined && (d.earnedDate ?? d.date) !== (d.receivedDate ?? d.date);
+    const finalReview = splitDates ? `${prefix}${employerName}. ${ui(this.lang())("Earned")}: ${formatINR(d.earnedPaise!)} (${d.earnedDate ?? d.date}). ${ui(this.lang())("Received")}: ${formatINR(d.paidPaise!)} (${d.receivedDate ?? d.date}). ${ui(this.lang())("Please confirm")}` : reviewText;
+    this.review.text = finalReview;
+    return this.answer(finalReview, { reviewId: this.review.id });
   }
   private async commit(d: Draft, review: Review, check: () => void): Promise<Reply> {
     const origin = this.turn?.id;
@@ -520,12 +596,12 @@ export class NotebookState {
         saved = (await this.ledger.transactions()).filter(t => t.commandId === d.id);
       } else {
         const result = await this.ledger.commit({ commandId: d.id, employerId: d.employerId,
-          date: d.date, earnedPaise: d.earnedPaise, paidPaise: d.paidPaise, work: d.work,
+          date: d.date, earnedDate: d.earnedDate, receivedDate: d.receivedDate, earnedPaise: d.earnedPaise, paidPaise: d.paidPaise, work: d.work,
           reverseIds: d.recordId ? [d.recordId] : undefined });
         saved = result.saved; alreadySaved = result.alreadySaved;
       }
       d.status = "saved"; review.status = "saved"; this.review = undefined;
-      if (receipt) { receipt.committing = false; receipt.status = "completed"; receipt.resumable = false; }
+      if (receipt) { receipt.committing = false; receipt.status = this.financialComplete(receipt) ? "completed" : "processing"; receipt.resumable = !this.financialComplete(receipt); }
       this.referenceEmployerId = d.employerId;
       if (this.turn?.id !== origin) {
         this.changed();
@@ -533,7 +609,11 @@ export class NotebookState {
       }
       return this.answer(messages(this.lang()).saved(""), { phase: "COMPLETED", saved, alreadySaved, draft: this.view() });
     }); } catch (error) {
-      if (receipt?.committing) { d.status = "uncertain"; review.status = "uncertain"; this.setStatus(receipt.id, "uncertain", true); }
+      if (receipt?.committing) {
+        d.status = "uncertain"; review.status = "uncertain";
+        receipt.failure = "network"; receipt.retryAt = Date.now() + 2000;
+        this.setStatus(receipt.id, "uncertain", true);
+      }
       this.changed(); throw error;
     }
   }

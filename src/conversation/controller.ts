@@ -66,6 +66,7 @@ type Pending =
   | { type: "PICK_RECORD"; records: Transaction[] };
 
 export interface DraftView {
+  originTurnId?: string;
   operation?: "entry" | "correction" | "reversal";
   original?: { id: string; amountPaise: number; date: string; type: Transaction["type"]; employerName: string };
   id?: string;
@@ -75,6 +76,8 @@ export interface DraftView {
   paidPaise?: number;
   deltaPaise: number;
   date: string;
+  earnedDate?: string;
+  receivedDate?: string;
   work?: string;
   version: number;
 }

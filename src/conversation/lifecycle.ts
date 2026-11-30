@@ -10,6 +10,11 @@ export interface TurnReceipt {
   resumable: boolean;
   committing?: boolean;
   draftId?: string;
+  draftIds?: string[];
+  failure?: "timeout" | "rate_limit" | "capacity" | "context" | "network" | "permanent";
+  retryAt?: number;
+  recoveryAttempts?: number;
+  failureAnnounced?: boolean;
 }
 export type ReviewStatus = "prepared" | "awaiting_authorization" | "superseded" | "expired" | "saving" | "saved" | "uncertain";
 export interface ReviewView {

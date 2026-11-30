@@ -26,7 +26,8 @@ def environment(**overrides):
         "LIVEKIT_API_SECRET": "test-secret",
         "SARVAM_API_KEY": "test-sarvam",
         "LLM_API_KEY": "test-llm",
-        "LLM_MODEL": "test-model",
+        "GROQ_API_KEY": "test-groq",
+        "LLM_MODEL": "openai/gpt-oss-20b",
         **overrides,
     }
 
