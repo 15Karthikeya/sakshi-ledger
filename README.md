@@ -272,9 +272,12 @@ Full available device history and drafts are independent of the working copy;
 Every continuation reserves tokens. Unknown usage after cancellation/failure keeps
 the reservation for 60 seconds. Provider remaining/reset headers and Retry-After
 are respected; 429 does not trigger an immediate retry or background inference.
-Temporary failures keep the transport alive and retain the original request.
-A single foreground recovery timer respects provider cooldown/reset deadlines or
-the local reservation expiry, with at most two automatic continuations per request.
+Temporary failures keep the transport alive. For provider 429 or local capacity
+limits, the notebook first checks whether the admitted transcript can safely
+continue with the local parser and existing speech session. That ends cloud
+recovery for the turn. Otherwise the original request is retained and a single
+foreground timer respects the cooldown or reservation expiry, with at most two
+automatic continuations per request.
 A concise Telugu/Hindi/English notice is spoken without another inference call;
 repeat announcements are suppressed, with one final notice after exhaustion.
 Oversized context asks for a narrower request; permanent/configuration errors do

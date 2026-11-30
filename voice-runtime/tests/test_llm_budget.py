@@ -230,3 +230,47 @@ def test_native_node_failure_keeps_request_without_replay():
         assert quota.available(8000) < 8000  # Unknown billing stays reserved.
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("handled", [True, False])
+def test_rate_limit_chooses_local_speech_or_cloud_cooldown(handled):
+    from unittest.mock import AsyncMock, patch
+
+    from livekit.agents import Agent, APIStatusError
+
+    from app.main import SakshiAgent
+    from app.observability.config import ObservabilitySettings
+
+    async def rate_limited(*args):
+        raise APIStatusError("test-only rate limit", status_code=429)
+        yield
+
+    async def check():
+        result = {"handled": handled, "localSay": "Review this entry"}
+        bridge = SimpleNamespace(turn_id="turn", closed=False, lock=asyncio.Lock(),
+                                 unavailable_turns=set(), call=AsyncMock(side_effect=[result, {"announce": True}]))
+        agent = SimpleNamespace(
+            voice_config=SimpleNamespace(
+                observability=ObservabilitySettings(), llm=SimpleNamespace(provider="groq"), tts=SimpleNamespace(language="en-IN")
+            ),
+            bridge=bridge, llm_calls={}, session=object(),
+        )
+        chat = ChatContext()
+        chat.add_message(role="user", content="I earned 500 from Sharma")
+        with (
+            patch.object(Agent.default, "llm_node", rate_limited),
+            patch("app.main.provider_budget", return_value=ProviderBudget()),
+            patch("app.main.say_local_reply") as say,
+        ):
+            chunks = [chunk async for chunk in SakshiAgent.llm_node(agent, chat, [], None)]
+        actions = [call.args[0] for call in bridge.call.await_args_list]
+        if handled:
+            assert actions == ["model_limited"] and chunks == []
+            say.assert_called_once_with(bridge, agent.session, result)
+        else:
+            assert actions == ["model_limited", "failure"]
+            assert bridge.call.await_args.kwargs["reason"] == "rate_limit"
+            assert len(chunks) == 1
+            say.assert_not_called()
+
+    asyncio.run(check())

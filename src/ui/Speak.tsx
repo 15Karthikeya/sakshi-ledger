@@ -260,9 +260,13 @@ export default function Speak(p: Props) {
     turns.forEach(id => hiddenTurns.current.add(id));
     const localMessages = local ? new Set(localDraftMessages.current) : undefined;
     if (local) localDraftMessages.current.clear();
+    const earnedDate = draft?.earnedDate ?? draft?.date;
+    const receivedDate = draft?.receivedDate ?? draft?.date;
+    const splitDates = draft?.earnedPaise !== undefined && draft.paidPaise !== undefined && earnedDate !== receivedDate;
     const detail = draft && [draft.employerName,
-      draft.earnedPaise !== undefined && `${t("Earned")} ${formatINR(draft.earnedPaise)}`,
-      draft.paidPaise !== undefined && `${t("Received")} ${formatINR(draft.paidPaise)}`, draft.date].filter(Boolean);
+      draft.earnedPaise !== undefined && `${t("Earned")} ${formatINR(draft.earnedPaise)}${splitDates ? ` (${earnedDate})` : ""}`,
+      draft.paidPaise !== undefined && `${t("Received")} ${formatINR(draft.paidPaise)}${splitDates ? ` (${receivedDate})` : ""}`,
+      !splitDates && draft.date].filter(Boolean);
     const label = t(result.cancelledDraft ? "Cancelled" : "Saved");
     const message: ChatMessage = { id: `receipt:${draft?.id ?? result.turnId ?? crypto.randomUUID()}`,
       role: "assistant", text: detail?.length ? [label, ...detail].join(" · ") : result.say.trim() || label };
