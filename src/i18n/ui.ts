@@ -2,6 +2,16 @@ import type { Lang } from "../domain/types";
 
 // Visible controls and recovery messages share the same language as spoken replies.
 const text = {
+  "Home": ["హోమ్", "होम"],
+  "Statement": ["వివరాలు", "विवरण"],
+  "Back": ["వెనక్కి", "वापस"],
+  "Back to Home": ["హోమ్‌కు తిరిగి వెళ్లండి", "होम पर लौटें"],
+  "Back to Ledger": ["లెక్కలకు తిరిగి వెళ్లండి", "हिसाब पर लौटें"],
+  "Back to Statement": ["వివరాలకు తిరిగి వెళ్లండి", "विवरण पर लौटें"],
+  "Help and support": ["సహాయం", "मदद और सहायता"],
+  "About Sakshi": ["సాక్షి గురించి", "साक्षी के बारे में"],
+  "Notebook help": ["మీ పని లేదా చెల్లింపును చెప్పండి లేదా టైప్ చేయండి. సేవ్ చేసే ముందు పేరు, మొత్తం, తేదీని చూడండి. మైక్ పని చేయకపోతే, బ్రౌజర్‌లో మైక్‌కు అనుమతి ఉందో చూడండి లేదా టైప్ చేయండి.", "काम या भुगतान के बारे में बोलें या टाइप करें। सहेजने से पहले नाम, रकम और तारीख देखें। माइक काम न करे तो ब्राउज़र की अनुमति जाँचें या टाइप करें।"],
+  "Preview statement": ["వివరాల ముందుచూపు చూడండి", "विवरण का पूर्वावलोकन देखें"],
   "Welcome to Sakshi": ["సాక్షికి స్వాగతం", "साक्षी में आपका स्वागत है"],
   "Welcome tagline": ["మీ పని. మీ లెక్క. మీ సాక్ష్యం.", "आपका काम। आपका हिसाब। आपका सबूत।"],
   "Welcome description": ["మీ భాషలో మీ పనిని, చెల్లింపులను నమోదు చేసుకోండి.", "अपनी भाषा में अपना काम और भुगतान दर्ज करें।"],
@@ -297,6 +307,11 @@ const text = {
   "Recent activity": ["ఇటీవలి నమోదులు", "हाल की प्रविष्टियाँ"],
   "No entries": ["మొదటి పని లేదా చెల్లింపు నమోదు చేయండి.", "पहला काम या भुगतान दर्ज करें।"],
   "Practice examples": ["సాధన ఉదాహరణలు", "अभ्यास के उदाहरण"],
+  "Try an example": ["ఒక ఉదాహరణ ప్రయత్నించండి", "एक उदाहरण आज़माएँ"],
+  "Practice fills your message": ["ఉదాహరణను ఎంచుకుని, పంపే ముందు సందేశాన్ని చూడండి.", "उदाहरण चुनें और भेजने से पहले संदेश देखें।"],
+  "On-device mode": ["పరికరంలోనే", "डिवाइस पर"],
+  "Filter dates": ["తేదీలు ఎంచుకోండి", "तारीखें चुनें"],
+  "View statement": ["వివరాలు చూడండి", "विवरण देखें"],
   "Try practice": ["సాధన చేయండి", "अभ्यास करें"],
   "Exit practice": ["నిజమైన లెక్కలకు వెళ్లండి", "असली हिसाब पर लौटें"],
   "Practice notice": [
@@ -384,6 +399,7 @@ const text = {
 } as const;
 export type UIKey = keyof typeof text;
 const english: Partial<Record<UIKey, string>> = {
+  "Notebook help": "Speak or type your work and payments. Check the name, amount and date before you save. If the microphone cannot start, check your browser permissions or type your entry.",
   "Welcome tagline": "Your work. Your record. Your proof.",
   "Welcome description": "Record your work and payments using your own language.",
   "Your name optional": "Your name (optional)",
@@ -478,6 +494,7 @@ const englishDefaults = {
   "Practice help":
     "Try work, payment, balance, then statement. Confirm before saving.",
   "Practice work": "Record work",
+  "Practice fills your message": "Choose an example to fill the text box. Review it before sending.",
   "Practice payment": "Record payment",
   "Practice balance": "Ask balance",
   "Practice statement": "Ask for statement",

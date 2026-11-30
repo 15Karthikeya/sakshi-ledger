@@ -3,8 +3,8 @@
   "short_name": "Sakshi",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#F5F8FD",
-  "theme_color": "#1D4ED8",
+  "background_color": "#F5F7FC",
+  "theme_color": "#F5F7FC",
   "icons": [
     {
       "src": "/icon.svg",
