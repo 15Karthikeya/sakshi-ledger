@@ -118,6 +118,8 @@ def create_session(
             {
                 "turn_handling": TurnHandlingOptions(
                     turn_detection=settings.turn_detection,
+                    # Wait for notebook admission before reserving model quota.
+                    preemptive_generation={"enabled": False},
                     interruption={"mode": "vad"},
                     endpointing={
                         "min_delay": 0 if settings.turn_detection == "stt" else 0.5

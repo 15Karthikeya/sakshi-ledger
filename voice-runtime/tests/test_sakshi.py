@@ -195,6 +195,7 @@ def test_actual_sarvam_pipeline_accepts_unicode_keyterms():
                 create_session(config, keyterms=("శర్మ", "निर्मला"))
                 kwargs = session.call_args.kwargs
                 assert kwargs["stt"].capabilities.streaming
+                assert kwargs["turn_handling"]["preemptive_generation"] == {"enabled": False}
                 assert "శర్మ" in kwargs["stt"]._opts.prompt
                 assert kwargs["conn_options"].stt_conn_options.max_retry == 0
                 for key in ("stt", "llm", "tts"):
