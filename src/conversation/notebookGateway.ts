@@ -3,7 +3,19 @@ import { NotebookError } from "./notebookState";
 import { validateCommand } from "./commands";
 import { isStandaloneApproval } from "../nlu/text";
 
-type LocalReply = { generate: false; localSay?: string; localReviewId?: string };
+type LocalReply = { generate: false; handled?: true; localSay?: string; localReviewId?: string };
+import type { TurnReceipt } from "./lifecycle";
+
+/** Model disclosure is independent of UI receipts and the full notebook memory. */
+function modelContext(context: Awaited<ReturnType<ConversationController["online"]["context"]>>, taskOffset = 0) {
+  const { requests: _requests, employers, ...facts } = context;
+  const tasks = facts.tasks.filter(task => task.id !== facts.draft?.id)
+    .sort((a, b) => Number(b.originTurnId === facts.draft?.originTurnId) - Number(a.originTurnId === facts.draft?.originTurnId));
+  return { ...facts, taskCount: tasks.length,
+    nextTaskOffset: taskOffset + 6 < tasks.length ? taskOffset + 6 : undefined,
+    tasks: tasks.slice(taskOffset, taskOffset + 6).map(({ id, originTurnId, revision, status, employerName }) => ({ id, originTurnId, revision, status, employerName })),
+    employers: employers.map(({ id, name, aliases }) => ({ id, name, aliases: aliases.slice(0, 3) })) };
+}
 
 /** Capability-scoped bridge to the device's one financial executor.
  * SDK user turns and model tool proposals use different message types. A model
@@ -27,6 +39,7 @@ export class NotebookGateway {
     private heard: (id: string, text: string) => void,
     private rateLimited: () => void = () => {},
   ) {}
+  usesLocalParser() { return this.local; }
   invalidate() {
     this.generation++;
     this.cancellation.abort();
@@ -51,7 +64,7 @@ export class NotebookGateway {
       throw new Error("Notebook request denied");
     const v = value as Record<string, unknown>;
     const allowed: Record<string, string[]> = {
-      context: ["action", "offset", "limit", "search"],
+      context: ["action", "offset", "limit", "search", "task_offset"],
       history: ["action", "offset"],
       response_started: ["action", "turnId", "responseId"],
       input_released: ["action", "turnId", "responseId"],
@@ -60,6 +73,7 @@ export class NotebookGateway {
       turn: ["action", "turnId", "text", "createdAt", "resume", "heardReviewId"],
       model_limited: ["action", "turnId"],
       command: ["action", "turnId", "callId", "command"],
+      failure: ["action", "turnId", "reason", "retryAt"],
     };
     const keys = allowed[String(v.action)];
     if (!keys || Object.keys(v).some((k) => !keys.includes(k)))
@@ -67,6 +81,12 @@ export class NotebookGateway {
     if (v.createdAt !== undefined && (typeof v.createdAt !== "number" || !Number.isFinite(v.createdAt) || v.createdAt <= 0))
       throw new Error("Invalid conversation timestamp");
     if (v.action === "invalidate") { this.invalidate(); return { accepted: true }; }
+    if (v.action === "failure") {
+      const reasons: NonNullable<TurnReceipt["failure"]>[] = ["timeout", "rate_limit", "capacity", "context", "network", "permanent"];
+      if (typeof v.turnId !== "string" || !reasons.includes(v.reason as NonNullable<TurnReceipt["failure"]>) ||
+          (v.retryAt !== undefined && (typeof v.retryAt !== "number" || !Number.isFinite(v.retryAt) || v.retryAt < 0))) throw new Error("Invalid recovery state");
+      return this.controller.online.failure(v.turnId, v.reason as NonNullable<TurnReceipt["failure"]>, v.retryAt as number | undefined);
+    }
     if (v.action === "history") {
       const offset = v.offset ?? 0;
       if (!Number.isSafeInteger(offset) || (offset as number) < 0) throw new Error("Invalid memory page");
@@ -102,7 +122,9 @@ export class NotebookGateway {
       return { accepted: true };
     }
     if (v.action === "context") {
-      const context = await this.controller.online.context();
+      const taskOffset = v.task_offset ?? 0;
+      if (!Number.isSafeInteger(taskOffset) || (taskOffset as number) < 0 || (taskOffset as number) > 100000) throw new Error("Invalid task page");
+      const context = modelContext(await this.controller.online.context(), taskOffset as number);
       const offset = v.offset ?? 0,
         limit = v.limit ?? 20,
         search = v.search ?? "";
@@ -158,7 +180,7 @@ export class NotebookGateway {
       throw new Error("Invalid turn");
     if (v.action === "model_limited") {
       if (v.turnId !== this.turn) return { generate: false };
-      if (this.local) return { generate: false };
+      if (this.local) return { generate: false, handled: true };
       const turn = this.turns.get(v.turnId);
       if (!turn) return { generate: false };
       const generation = this.generation;
@@ -168,7 +190,7 @@ export class NotebookGateway {
       if (this.closed || generation !== this.generation) return { generate: false };
       const receipt = this.controller.online.turns().find(receipt => receipt.id === v.turnId);
       if (receipt?.status === "completed" && receipt.draftId && !receipt.committing)
-        return { generate: false };
+        return { generate: false, handled: true };
       const review = state.offeredReview;
       if (receipt && !receipt.committing && review && isStandaloneApproval(turn.text)) {
         try {
@@ -180,16 +202,14 @@ export class NotebookGateway {
           this.local = state.tasks.length === 1 && !this.controller.hasDraft();
           if (this.local) this.cancellation = new AbortController();
           await this.replied(reply, this.local);
-          return { generate: false, localSay: reply.say };
+          return { generate: false, handled: true, localSay: reply.say };
         } catch {
-          this.controller.online.failedSend(v.turnId);
           this.rateLimited();
           return { generate: false, blocked: true };
         }
       }
       if (!receipt || receipt.committing || receipt.draftId ||
           state.tasks.length || wasApproval || this.controller.hasDraft()) {
-        this.controller.online.failedSend(v.turnId);
         this.rateLimited();
         return { generate: false, blocked: true };
       }
@@ -199,7 +219,7 @@ export class NotebookGateway {
       return this.localTurn(v.turnId, turn.text);
     }
     if (v.action === "turn") {
-      if (typeof v.text !== "string" || !v.text.trim() || v.text.length > 1000)
+      if (typeof v.text !== "string" || !v.text.trim() || v.text.length > 4000)
         throw new Error("Invalid input");
       if (v.resume !== undefined && typeof v.resume !== "boolean") throw new Error("Invalid resume option");
       const heardReviewId = v.heardReviewId;
@@ -215,8 +235,12 @@ export class NotebookGateway {
         if (previous.text !== v.text) throw new Error("Conflicting turn");
         if (!v.resume) return { ...await previous.result, generate: false };
       }
-      if (!await this.controller.online.admission(v.turnId, v.text, v.resume === true))
-        return { consumed: false, generate: false, context: await this.controller.online.context() };
+      if (!await this.controller.online.admission(v.turnId, v.text, v.resume === true)) {
+        const receipt = v.resume ? await this.controller.online.recoveredReceipt(v.turnId) : undefined;
+        if (receipt) await this.replied(receipt);
+        return { consumed: false, generate: false, receipt: receipt ? voiceReply(receipt) : undefined,
+          context: modelContext(await this.controller.online.context()) };
+      }
       this.cancellation.abort();
       this.cancellation = new AbortController();
       this.turn = v.turnId;
@@ -224,9 +248,10 @@ export class NotebookGateway {
       this.controller.online.beginTurn(v.turnId, v.text, v.createdAt as number | undefined, v.resume === true);
       this.heard(v.turnId, v.text);
       const result = (async () => {
-        const { employers, ...facts } = await this.controller.online.context();
+        const { employers, ...facts } = modelContext(await this.controller.online.context());
         if (this.closed || generation !== this.generation) return { consumed: false, generate: false };
-        const context = { ...facts, employers: employers.slice(0, 8).map(e => ({ ...e, aliases: e.aliases.slice(0, 3) })), employerCount: employers.length, nextOffset: employers.length > 8 ? 8 : undefined };
+        const context = { ...facts, recovery: v.resume ? this.controller.online.recoveryContext(v.turnId as string) : undefined,
+          employers: employers.slice(0, 8), employerCount: employers.length, nextOffset: employers.length > 8 ? 8 : undefined };
         const snapshot = this.controller.online.currentReply();
         if (snapshot && !this.closed && generation === this.generation)
           await this.replied({ ...snapshot, navigate: undefined, saved: undefined, say: "" });
@@ -277,7 +302,14 @@ export class NotebookGateway {
         throw new Error("Stale proposal");
       await this.replied(reply);
       // Exact amounts/answers and current draft. No arbitrary DB access.
-      return { reply: voiceReply(reply) };
+      const pending = (await this.controller.online.context()).tasks.filter(task => task.originTurnId === reply.draft?.originTurnId);
+      // These are verified tool outcomes, never model-claimed success. Multiple
+      // intentions/history inspections still need the native model's next step.
+      const readOnlyAnswer = command.operation === "query_balance" || command.operation === "generate_statement";
+      const terminal = command.finalResponse === true && (readOnlyAnswer || (!reply.expectsAnswer && !pending.length)) && !!reply.say &&
+        ((!!reply.saved?.length || !!reply.alreadySaved) || command.operation === "cancel_entry" ||
+         command.operation === "query_balance" || command.operation === "generate_statement");
+      return { reply: voiceReply(reply), delivery: terminal ? "terminal" : "continue" };
     })();
     this.calls.set(callKey, { digest, result });
     return result;
@@ -295,7 +327,7 @@ export class NotebookGateway {
       this.controller.online.finishLocally(id);
       if (!this.closed) await this.replied({ ...reply, turnId: id }, true);
       if (this.closed) return { generate: false };
-      return { generate: false, localSay: reply.say, localReviewId: reply.localReviewId };
+      return { generate: false, handled: true, localSay: reply.say, localReviewId: reply.localReviewId };
     })();
     if (this.localReplies.size >= 256) this.localReplies.delete(this.localReplies.keys().next().value!);
     this.localReplies.set(id, { text, result });
@@ -305,6 +337,7 @@ export class NotebookGateway {
 
 /** Bounded disclosure: aggregate facts and explicitly requested record history only. */
 function voiceReply(reply: Reply) {
+  const { say: _querySay, ...queryFacts } = reply.queryResult ?? {};
   const result = {
     say: reply.say,
     phase: reply.phase,
@@ -317,22 +350,23 @@ function voiceReply(reply: Reply) {
     navigate: reply.navigate,
     queryResult: reply.queryResult
       ? {
-          ...reply.queryResult,
+          ...queryFacts,
           rows: reply.queryResult.rows.slice(0, 8),
           employerCount: reply.queryResult.rows.length,
         }
       : undefined,
-    balances: reply.balances?.slice(0, 8),
+    balances: reply.queryResult ? undefined : reply.balances?.slice(0, 8),
     reviewId: reply.reviewId,
     review: reply.review,
     turnId: reply.turnId,
     missing: reply.missing,
-    history: [] as NonNullable<Reply["history"]>,
+    history: [] as object[],
     historyNextOffset: reply.historyNextOffset,
     historyTruncated: reply.historyTruncated,
   };
   for (const row of reply.history ?? []) {
-    result.history.push(row);
+    result.history.push({ id: row.id, employerId: row.employerId, type: row.type,
+      amountPaise: row.amountPaise, effectiveDate: row.effectiveDate, work: row.work, correctsId: row.correctsId });
     if (new TextEncoder().encode(JSON.stringify(result)).byteLength > 13000) {
       result.history.pop();
       result.historyNextOffset = (reply.historyOffset ?? 0) + result.history.length;

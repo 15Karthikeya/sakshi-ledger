@@ -86,6 +86,7 @@ categories:
       tool_calling: null
     models:
       "openai/gpt-oss-20b":
+        reasoning_effort: "low"
         capabilities:
           streaming: true
           tool_calling: true

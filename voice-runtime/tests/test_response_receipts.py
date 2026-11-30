@@ -7,6 +7,13 @@ import pytest
 from app.services.notebook import install_response_receipts, install_notebook_rpc
 
 
+def bridge_state(**fields):
+    defaults = dict(terminal_offer=None, audio_failures=set(), audio_retry_delays={}, audio_retried_turns=set(),
+                    unavailable_turns=set(), review_segments=set(), review_offer=None)
+    defaults.update(fields)
+    return SimpleNamespace(**defaults)
+
+
 class Handle:
     def __init__(self, identity, text):
         self.id = identity
@@ -27,7 +34,7 @@ def test_native_completion_keeps_origin_even_when_another_turn_starts():
         sink = SimpleNamespace(set_attributes=Mock())
         session = SimpleNamespace(on=lambda name: lambda fn: events.update({name: fn}),
                                   output=SimpleNamespace(transcription=sink, audio=None, audio_enabled=False))
-        bridge = SimpleNamespace(pending_response="first", response_tasks=set(), call=AsyncMock(), controlled_review=None, output_version=0)
+        bridge = bridge_state(pending_response="first", response_tasks=set(), call=AsyncMock(), controlled_review=None, output_version=0)
         ctx = SimpleNamespace(add_shutdown_callback=cleanups.append)
         install_response_receipts(ctx, session, bridge)
         first = Handle("speech-1", "first answer")
@@ -58,7 +65,7 @@ def test_readback_cannot_become_a_conversation_response_and_cleanup_cancels_wait
         sink = SimpleNamespace(set_attributes=Mock())
         session = SimpleNamespace(on=lambda name: lambda fn: events.update({name: fn}),
                                   output=SimpleNamespace(transcription=sink, audio=None, audio_enabled=False))
-        bridge = SimpleNamespace(pending_response="turn", response_tasks=set(), call=AsyncMock(), controlled_review=None, output_version=0)
+        bridge = bridge_state(pending_response="turn", response_tasks=set(), call=AsyncMock(), controlled_review=None, output_version=0)
         install_response_receipts(SimpleNamespace(add_shutdown_callback=cleanups.append), session, bridge)
         events["speech_created"](SimpleNamespace(source="say", speech_handle=Handle("readback", "read")))
         assert not bridge.response_tasks and bridge.pending_response == "turn"
@@ -80,7 +87,7 @@ def test_controlled_review_requires_real_native_playout(enabled, interrupted, mu
         events, audio_events, cleanups = {}, {}, []
         audio = SimpleNamespace(on=lambda name: lambda fn: audio_events.update({name: fn}))
         review = {"id": "review", "revision": 2, "status": "prepared"}
-        bridge = SimpleNamespace(pending_response=None, response_tasks=set(), call=AsyncMock(),
+        bridge = bridge_state(pending_response=None, response_tasks=set(), call=AsyncMock(),
             controlled_review=None, output_version=0, turn_id="turn", closed=False, review_segments=set(),
             review_offer=("call", "turn", review, "Authoritative financial review"), local_playout=None)
         handle = Handle("controlled", "Authoritative financial review")
@@ -116,7 +123,7 @@ def test_explicit_resume_uses_device_reconciliation_and_never_regenerates_a_comp
         participant = SimpleNamespace(register_rpc_method=lambda name: lambda fn: methods.update({name: fn}))
         ctx = SimpleNamespace(room=SimpleNamespace(local_participant=participant), add_shutdown_callback=Mock())
         session = SimpleNamespace(interrupt=AsyncMock(), generate_reply=Mock())
-        bridge = SimpleNamespace(identity="worker", closed=False, lock=asyncio.Lock(),
+        bridge = bridge_state(identity="worker", closed=False, lock=asyncio.Lock(),
                                  accepted={"input": "balance"}, begin_turn=AsyncMock(return_value={"generate": False}))
         agent = SimpleNamespace()
         install_notebook_rpc(ctx, session, agent, bridge)

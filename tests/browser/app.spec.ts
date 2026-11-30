@@ -778,29 +778,19 @@ test("conversation keeps recent context visible while totals and input stay fixe
   });
 });
 
-test("sketch voice panel keeps captions when collapsed and expands for a new turn", async ({
-  page,
-}) => {
+test("voice panel expands initially and respects manual collapse across later turns", async ({ page }) => {
   await english(page);
-  await expect(
-    page.getByRole("button", { name: "Expand voice", exact: true }),
-  ).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: "Expand voice", exact: true })).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator(".voice-caption")).toBeVisible();
-  await page.screenshot({
-    path: "test-results/reference-home-collapsed.png",
-    fullPage: true,
-    animations: "disabled",
-  });
-  await page.getByRole("button", { name: "Expand voice", exact: true }).click();
+  await command(page, "How much do all employers owe me?");
   await expect(page.getByRole("log")).toBeVisible();
-  await page
-    .getByRole("button", { name: "Collapse voice", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Collapse voice", exact: true }).click();
   await expect(page.getByRole("log")).toBeHidden();
   await command(page, "How much do all employers owe me?");
-  await expect(
-    page.getByRole("button", { name: "Collapse voice", exact: true }),
-  ).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("button", { name: "Expand voice", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("log")).toBeHidden();
+  await page.getByRole("button", { name: "Expand voice", exact: true }).click();
+  await expect(page.getByRole("log")).toBeVisible();
   await expect(page.locator(".recent-updates")).toBeVisible();
   await expect(page.locator(".conversation-totals > div")).toHaveCount(3);
 });

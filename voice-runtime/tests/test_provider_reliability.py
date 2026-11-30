@@ -32,7 +32,7 @@ def test_nvidia_primary_preserves_groq_backup_and_uses_one_native_retry():
     assert settings.llm.model == "z-ai/glm-5.3-flash"
     assert settings.llm.reasoning_effort == "low"
     assert settings.llm.clear_thinking is True
-    assert settings.fallbacks[0].reasoning_effort == ""
+    assert settings.fallbacks[0].reasoning_effort == "low"
     assert settings.llm.base_url == "https://integrate.api.nvidia.com/v1"
     assert settings.fallbacks[0].base_url == "https://api.groq.com/openai/v1"
     assert settings.fallbacks[0].model == "openai/gpt-oss-20b"

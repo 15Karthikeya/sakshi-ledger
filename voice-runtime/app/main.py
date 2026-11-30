@@ -1,16 +1,17 @@
 """Sakshi's only cloud conversation entrypoint, built on Voice-Starter main."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import sys
 import time
 from dataclasses import replace
-from pathlib import Path
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
-from livekit.agents import AgentServer, JobContext, cli, room_io
+from livekit.agents import Agent, AgentServer, APIError, JobContext, cli, room_io
 from livekit.agents.llm import FallbackAdapter, StopResponse
 
 from app.agents.orchestrator import MainAgent
@@ -20,6 +21,15 @@ from app.config.settings import ConfigurationError, load_settings
 from app.providers.factory import preload_provider_plugins
 from app.providers.pipeline import create_session
 from app.providers.registry import ProviderError, registry
+from app.services.llm_budget import (
+    BudgetUnavailable,
+    ContextTooLarge,
+    QuotaUnavailable,
+    active_reservation,
+    prepare_tokenizer,
+    provider_budget,
+    working_context,
+)
 from app.services.notebook import (
     NotebookBridge,
     heard_local_review,
@@ -32,6 +42,8 @@ from app.services.notebook import (
 )
 from app.services.workbench import install_workbench
 from app.workbench.contracts import TOPIC, encode_event
+from app.services.voice_messages import voice_message
+from app.tools.base import ToolFailure
 
 logger = logging.getLogger("sakshi.voice")
 
@@ -40,23 +52,127 @@ class SakshiAgent(MainAgent):
     def __init__(self, settings, orchestrator, bridge):
         super().__init__(settings, orchestrator)
         self.bridge = bridge
+        self.voice_config = settings
+        self.llm_calls = {}
+
+    async def llm_node(self, chat_ctx, tools, model_settings):
+        options = self.voice_config.observability
+        turn = self.bridge.turn_id
+        turn_tag = hashlib.sha256(str(turn).encode()).hexdigest()[:12]
+        self.llm_calls.setdefault(turn, 0)
+        started = time.monotonic()
+        reservation_context = None
+        quota = None
+        tokens = options.llm_context_tokens
+        try:
+            quota = provider_budget(self.voice_config.llm)
+            work, tokens = working_context(chat_ctx, tools, options.llm_context_tokens,
+                                           options.llm_completion_tokens)
+            available = quota.available(options.llm_tokens_per_minute)
+            if tokens > available:
+                try:
+                    work, tokens = working_context(chat_ctx, tools, available,
+                                                   options.llm_completion_tokens)
+                except ContextTooLarge:
+                    raise QuotaUnavailable(quota.retry_at(tokens, options.llm_tokens_per_minute)) from None
+            reservation = quota.reserve(tokens, options.llm_tokens_per_minute)
+            reservation_context = active_reservation.set(reservation)
+            self.llm_calls[turn] += 1
+            current_user = max((i for i, item in enumerate(work.items) if item.type == "message" and item.role == "user"), default=0)
+            continuation = any(item.type == "function_call_output" for item in work.items[current_user:])
+            logger.info("voice_metric type=llm_request turn=%s call=%s continuation=%s reserved_tokens=%s preparation_ms=%.1f",
+                        turn_tag, self.llm_calls[turn], continuation, tokens, (time.monotonic() - started) * 1000)
+            async for chunk in Agent.default.llm_node(self, work, tools, model_settings):
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    cached = max(0, min(usage.prompt_tokens, usage.prompt_cached_tokens))
+                    # Groq confirms cached input exemption AFTER processing.
+                    # Reasoning is already included in completion, not added twice.
+                    charged = usage.total_tokens - cached if self.voice_config.llm.provider == "groq" else usage.total_tokens
+                    quota.reconcile(reservation, max(0, charged), cached_tokens=cached if self.voice_config.llm.provider == "groq" else 0)
+                    logger.info("voice_metric type=llm_usage turn=%s input=%s cached=%s completion=%s reasoning=%s actual=%s charged=%s reserved=%s",
+                                turn_tag, usage.prompt_tokens, cached, usage.completion_tokens,
+                                usage.reasoning_tokens, usage.total_tokens, charged, tokens)
+                yield chunk
+        except (BudgetUnavailable, APIError) as error:
+            status = getattr(error, "status_code", None)
+            reason, retry_at = "timeout", time.time() + 2
+            if isinstance(error, ContextTooLarge):
+                reason, retry_at = "context", None
+            elif isinstance(error, QuotaUnavailable):
+                reason, retry_at = "capacity", error.retry_at
+            elif isinstance(error, BudgetUnavailable):
+                # Missing/corrupt local assets require setup; ledger contention is temporary.
+                reason, retry_at = ("capacity", time.time() + 2) if "busy" in str(error) else ("permanent", None)
+            elif status == 429:
+                reason = "rate_limit"
+                retry_at = quota.retry_at(tokens, options.llm_tokens_per_minute) if quota else time.time() + 60
+            elif status is not None and status not in {408, 500, 502, 503, 504}:
+                reason, retry_at = "permanent", None
+            elif status is None and type(error).__name__ == "APIConnectionError":
+                reason = "network"
+            self.bridge.unavailable_turns.add(turn)
+            if reason in {"rate_limit", "capacity"}:
+                async with self.bridge.lock:
+                    if self.bridge.closed or self.bridge.turn_id != turn:
+                        return
+                    try:
+                        result = await self.bridge.call("model_limited", turnId=turn)
+                    except ToolFailure:
+                        result = {}
+                    if self.bridge.closed or self.bridge.turn_id != turn:
+                        return
+                    if result.get("handled"):
+                        say_local_reply(self.bridge, self.session, result)
+                        return
+            try:
+                notice = await self.bridge.call("failure", turnId=turn, reason=reason,
+                                               **({"retryAt": retry_at * 1000} if retry_at else {}))
+            except ToolFailure:
+                notice = {"announce": not self.bridge.closed and self.bridge.turn_id == turn}
+            logger.info("voice_failure stage=llm_request cause=%s reason=%s retained=true call=%s",
+                        type(error).__name__, reason, self.llm_calls[turn])
+            if notice.get("announce"):
+                yield voice_message("large" if reason == "context" else "unavailable" if reason == "permanent" or notice.get("exhausted") else "waiting",
+                                    getattr(self.bridge, "language", self.voice_config.tts.language))
+        finally:
+            if reservation_context is not None:
+                active_reservation.reset(reservation_context)
+            logger.info("voice_metric type=llm_node call=%s duration_ms=%.1f",
+                        self.llm_calls.get(turn, 0), (time.monotonic() - started) * 1000)
+            if len(self.llm_calls) > 64:
+                self.llm_calls = {turn: self.llm_calls.get(turn, 0)}
 
     async def on_user_turn_completed(self, turn_ctx, new_message):
         text = new_message.text_content
-        if not text:
+        if not text or not text.strip():
+            self.session.say(voice_message("repeat", getattr(self.bridge, "language", self.voice_config.tts.language)), add_to_chat_ctx=False)
             raise StopResponse()
-        if len(text) > 1000:
-            self.bridge.turn_id = None
-            await self.bridge.call("invalidate")
+        self.bridge.stt_notice = False
+        if len(text) > 4000:
+            self.session.say(voice_message("large", getattr(self.bridge, "language", self.voice_config.tts.language)), add_to_chat_ctx=False)
             raise StopResponse()
         async with self.bridge.lock:
             speech = self.bridge.local_playout
             if speech is not None and not speech.done():
                 raise StopResponse()
-            result = await prepare_turn(
-                self.bridge, self.session, text, new_message.id, new_message.created_at,
-                voice_input=True, heard_review_id=heard_local_review(self.bridge, self.session),
-            )
+            try:
+                result = await prepare_turn(
+                    self.bridge, self.session, text, new_message.id, new_message.created_at,
+                    voice_input=True, heard_review_id=heard_local_review(self.bridge, self.session),
+                )
+            except ToolFailure:
+                announced = False
+                try:
+                    notice = await self.bridge.call("failure", turnId=new_message.id, reason="network", retryAt=(time.time() + 2) * 1000)
+                    announced = notice.get("announce", False)
+                except ToolFailure:
+                    pass
+                # No tool/inference was started. If admission itself could not
+                # reach the notebook, ask for repetition instead of pretending
+                # the financial intention was accepted or saved.
+                self.session.say(voice_message("waiting" if announced else "repeat", getattr(self.bridge, "language", self.voice_config.tts.language)), add_to_chat_ctx=False)
+                raise StopResponse()
             if result.get("generate") is False:
                 raise StopResponse()
             turn_context(turn_ctx, result)
@@ -139,6 +255,7 @@ async def voice_session(ctx: JobContext):
     await ctx.connect()
     await ctx.wait_for_participant(identity=identity)
     bridge = NotebookBridge(ctx.room, identity)
+    bridge.language = lang
     orchestrator = build_orchestrator(config, bridge)
     orchestrator.state.actor_id = identity
     # Employer hints are an STT concern. Text/readback sessions do not need a
@@ -175,6 +292,25 @@ async def voice_session(ctx: JobContext):
         # Log structural diagnostics only: vendor messages can include transcripts,
         # request bodies or secrets. Preserve native recovery and write guards.
         recoverable = getattr(error, "recoverable", False)
+        if getattr(error, "type", None) == "llm_error" and (
+            getattr(cause, "status_code", None) in {429, 408, 500, 502, 503, 504}
+            or type(cause).__name__ in {"APITimeoutError", "APIConnectionError"}
+        ):
+            # This marks session survivability, not permission to retry inference.
+            # The llm_node reports the failed turn; native speech remains usable.
+            error.recoverable = True
+        if getattr(error, "type", None) == "tts_error":
+            handle = session.current_speech
+            transient = getattr(cause, "status_code", None) in {None, 408, 429, 500, 502, 503, 504}
+            if handle is not None and transient:
+                bridge.audio_failures.add(handle.id)
+                bridge.audio_retry_delays[handle.id] = 60 if getattr(cause, "status_code", None) == 429 else 1.5
+                error.recoverable = True
+        if getattr(error, "type", None) == "stt_error" and not bridge.stt_notice:
+            bridge.stt_notice = True
+            permanent = getattr(cause, "status_code", None) in {400, 401, 403, 404, 422}
+            session.say(voice_message("unavailable" if permanent else "repeat", lang),
+                        allow_interruptions=True, add_to_chat_ctx=False)
         logger.error(
             "voice_failure stage=%s cause=%s status=%s recoverable=%s",
             getattr(error, "type", "unknown"),
@@ -182,34 +318,8 @@ async def voice_session(ctx: JobContext):
             getattr(cause, "status_code", None),
             recoverable,
         )
-        turn_id = bridge.generating_turn
         stage = getattr(error, "type", None)
-        if (stage == "llm_error"
-                and getattr(cause, "status_code", None) == 429 and not recoverable
-                and turn_id and turn_id == bridge.turn_id and turn_id != bridge.limited_turn):
-            bridge.limited_turn = turn_id
-
-            async def continue_locally():
-                async with bridge.lock:
-                    if bridge.closed or bridge.turn_id != turn_id:
-                        return
-                    try:
-                        result = await bridge.call("model_limited", turnId=turn_id)
-                        if result.get("blocked"):
-                            session.say({
-                                "te-IN": "AI ప్రస్తుతం అందుబాటులో లేదు. కొనసాగించే ముందు స్క్రీన్‌పై ఎంట్రీని చూడండి.",
-                                "hi-IN": "AI अभी उपलब्ध नहीं है। आगे बढ़ने से पहले स्क्रीन पर एंट्री देखें।",
-                                "en-IN": "The AI is temporarily rate-limited. Check the entry on screen before continuing.",
-                            }[lang], allow_interruptions=False)
-                        else:
-                            say_local_reply(bridge, session, result)
-                    except Exception:
-                        logger.warning("Local continuation unavailable")
-
-            task = asyncio.create_task(continue_locally())
-            bridge.response_tasks.add(task)
-            task.add_done_callback(bridge.response_tasks.discard)
-        elif stage in ("stt_error", "tts_error") and not recoverable:
+        if stage in ("stt_error", "tts_error") and not recoverable:
             async def notify_speech_failure():
                 try:
                     await ctx.room.local_participant.publish_data(
@@ -255,6 +365,15 @@ async def voice_session(ctx: JobContext):
             metric.type, getattr(metadata, "model_provider", None),
             getattr(metadata, "model_name", None), timings,
         )
+
+    @session.on("conversation_item_added")
+    def turn_metrics(event):
+        values = getattr(event.item, "metrics", None) or {}
+        timings = {name: values[name] for name in (
+            "e2e_latency", "llm_node_ttft", "tts_node_ttfb", "playback_latency",
+        ) if isinstance(values.get(name), (int, float))}
+        if timings:
+            logger.info("voice_metric type=turn timings=%s", timings)
 
     @session.on("user_state_changed")
     def user_state(event):
@@ -306,6 +425,8 @@ async def voice_session(ctx: JobContext):
 
 def create_server():
     download_only = "download-files" in sys.argv or "--help" in sys.argv
+    if "download-files" in sys.argv:
+        prepare_tokenizer()
     settings = None if download_only else load_settings()
     if settings:
         preload_provider_plugins(

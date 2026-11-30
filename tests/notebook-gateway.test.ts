@@ -43,7 +43,7 @@ describe("native notebook tool integration", () => {
     const fallback = { action: "model_limited", turnId: "t1" };
     expect(await a.gateway.handle(fallback)).toMatchObject({ generate: false, localSay: expect.any(String) });
     expect(a.replies.at(-1)).toMatchObject({ phase: "CONFIRMING", draft: { date: a.ledger.today() } });
-    expect(await a.gateway.handle(fallback)).toEqual({ generate: false });
+    expect(await a.gateway.handle(fallback)).toEqual({ generate: false, handled: true });
     expect(await a.ledger.transactions()).toHaveLength(0);
     await a.gateway.handle({ action: "turn", turnId: "too-early", text: "yes", heardReviewId: null });
     expect(await a.ledger.transactions()).toHaveLength(0);
@@ -103,7 +103,7 @@ describe("native notebook tool integration", () => {
     await command(a.gateway, { operation: "prepare_entry", employerName: "Sharma", earned: "500" });
     await review(a);
     await authorize(a, "yes", "t2");
-    expect(await a.gateway.handle({ action: "model_limited", turnId: "t2" })).toEqual({ generate: false });
+    expect(await a.gateway.handle({ action: "model_limited", turnId: "t2" })).toEqual({ generate: false, handled: true });
     expect(await a.ledger.transactions()).toHaveLength(1);
     expect(a.ctl.online.recoveryAction(true)).toBeUndefined();
   });
@@ -343,7 +343,7 @@ describe("main financial safeguards through native tools", () => {
       expect.objectContaining({ type: "WORK_LOGGED", amountPaise: 50000 }),
     ]);
   });
-  it("keeps a different-amount duplicate pending until an explicit valid decision", async () => {
+  it("keeps a matching work entry pending until an explicit duplicate decision", async () => {
     const a = make();
     const e = await a.ledger.addEmployer("Sharma");
     await a.ledger.commit({
@@ -352,11 +352,11 @@ describe("main financial safeguards through native tools", () => {
       date: "2026-11-28",
       earnedPaise: 50000,
     });
-    await turn(a.gateway, "work 600");
+    await turn(a.gateway, "work 500");
     await command(a.gateway, {
       operation: "prepare_entry",
       employerId: e.id,
-      earned: "600",
+      earned: "500",
     });
     const blocked: any = await review(a);
     expect(blocked.reply.reviewId).toBeUndefined();
@@ -368,7 +368,7 @@ describe("main financial safeguards through native tools", () => {
     await command(a.gateway, { operation: "revise_entry", draftId: draft.id, revision: draft.version, duplicateDecision: "another" }, "another", "t4");
     await review(a, "t4");
     await authorize(a, "yes", "t5");
-    expect((await a.ledger.summary()).earnedPaise).toBe(110000);
+    expect((await a.ledger.summary()).earnedPaise).toBe(100000);
   });
 });
 
@@ -388,6 +388,6 @@ it("revises one new-employer draft to yesterday and keeps it through a greeting"
   const greeting = await turn(a.gateway, "Hello", "greeting") as any;
   expect(greeting.generate).toBe(true);
   expect(greeting.context.draft.id).toBe(draft.id);
-  expect(greeting.context.tasks).toHaveLength(1);
+  expect(greeting.context.tasks).toHaveLength(0); // The active draft is already projected above.
   expect(await a.ledger.transactions()).toHaveLength(0);
 });

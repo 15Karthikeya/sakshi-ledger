@@ -1,5 +1,7 @@
 """Vendor-independent composition using LiveKit's native session and adapters."""
 
+from dataclasses import replace
+
 from livekit.agents import (
     AgentSession,
     APIConnectOptions,
@@ -36,7 +38,11 @@ def create_session(
                 raise ProviderError("Batch STT requires STT_ALLOW_BATCH=true")
             # This segments utterances; it does NOT make Whisper natively streaming.
             speech = StreamAdapter(stt=speech, vad=vad)
-    language_model = create_llm(settings.llm)
+    language_model = create_llm(
+        replace(
+            settings.llm, completion_tokens=settings.observability.llm_completion_tokens
+        )
+    )
     synthesis = create_tts(settings.tts) if output_enabled else None
     options = settings.observability
     # Native adapters retain streaming/cancellation and partial-output guards.
@@ -58,9 +64,16 @@ def create_session(
             )
         elif fallback.category == "llm":
             language_model = llm.FallbackAdapter(
-                [language_model, create_llm(fallback)],
+                [
+                    language_model,
+                    create_llm(
+                        replace(
+                            fallback, completion_tokens=options.llm_completion_tokens
+                        )
+                    ),
+                ],
                 max_retry_per_llm=options.llm_fallback_retries,
-                attempt_timeout=options.provider_timeout,
+                attempt_timeout=options.llm_timeout,
                 retry_on_chunk_sent=False,
                 # Once a provider succeeds, keep using it in this conversation.
                 # A recovered primary must not add another timeout/retry cycle
@@ -74,10 +87,15 @@ def create_session(
 
     def connection(category):
         return APIConnectOptions(
-            max_retry=0
-            if any(f.category == category for f in settings.fallbacks)
-            else options.provider_retries,
-            timeout=options.provider_timeout,
+            max_retry=(
+                0
+                if category == "llm"
+                or any(f.category == category for f in settings.fallbacks)
+                else options.provider_retries
+            ),
+            timeout=options.llm_timeout
+            if category == "llm"
+            else options.provider_timeout,
             retry_interval=0.5,
         )
 
@@ -100,6 +118,8 @@ def create_session(
             {
                 "turn_handling": TurnHandlingOptions(
                     turn_detection=settings.turn_detection,
+                    # Wait for notebook admission before reserving model quota.
+                    preemptive_generation={"enabled": False},
                     interruption={"mode": "vad"},
                     endpointing={
                         "min_delay": 0 if settings.turn_detection == "stt" else 0.5

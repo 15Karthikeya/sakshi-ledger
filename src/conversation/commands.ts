@@ -27,6 +27,12 @@ export interface Command {
   limit?: number;
   newTask?: boolean;
   reviewWhenReady?: boolean;
+  deferReview?: boolean;
+  finalResponse?: boolean;
+  earnedDate?: string;
+  receivedDate?: string;
+  dailyRate?: string;
+  workDays?: number;
   employerId?: string;
   employerName?: string;
   earned?: string;
@@ -43,8 +49,8 @@ export interface Command {
     "employer" | "amount" | "kind" | "date" | "ambiguous" | "unsupported";
 }
 const properties = {
-  draftId: {}, revision: {}, reviewId: {}, evidence: {}, decision: {},
-  recordId: {}, clear: {}, duplicateDecision: {}, offset: {}, limit: {}, newTask: {}, reviewWhenReady: {},
+  draftId: {}, revision: {}, reviewId: {}, evidence: {}, decision: {}, dailyRate: {}, workDays: {},
+  recordId: {}, clear: {}, duplicateDecision: {}, offset: {}, limit: {}, newTask: {}, reviewWhenReady: {}, deferReview: {}, finalResponse: {}, earnedDate: {}, receivedDate: {},
   metric: {
     type: "string",
     enum: ["balance", "received", "earned"],
@@ -121,8 +127,8 @@ export function validateCommand(value: unknown): Command {
   if (!operations.includes(command.operation as Operation))
     throw new Error("Unknown operation");
   const controls: Partial<Record<Operation, string[]>> = {
-    respond_to_review: ["operation", "draftId", "revision", "reviewId", "evidence", "decision"],
-    cancel_entry: ["operation", "draftId", "revision"],
+    respond_to_review: ["operation", "draftId", "revision", "reviewId", "evidence", "decision", "finalResponse"],
+    cancel_entry: ["operation", "draftId", "revision", "finalResponse"],
     resume_entry: ["operation", "draftId", "revision"],
   };
   const only = controls[command.operation as Operation];
@@ -133,6 +139,8 @@ export function validateCommand(value: unknown): Command {
       throw new Error("Unexpected command field");
     if (key === "offset" || key === "limit") {
       if (!Number.isSafeInteger(item) || (item as number) < (key === "offset" ? 0 : 1) || (item as number) > (key === "offset" ? 100000 : 50) || command.operation !== "inspect_history") throw new Error("Invalid history page");
+    } else if (key === "workDays") {
+      if (!Number.isSafeInteger(item) || (item as number) < 1 || (item as number) > 3660) throw new Error("Invalid work days");
     } else if (key === "revision") {
       if (!Number.isSafeInteger(item) || (item as number) < 1) throw new Error("Invalid revision");
     } else if (key === "clear") {
@@ -146,17 +154,17 @@ export function validateCommand(value: unknown): Command {
         new Set(item).size !== item.length
       )
         throw new Error("Invalid employers");
-    } else if (key === "week" || key === "newTask" || key === "reviewWhenReady") {
+    } else if (key === "week" || key === "newTask" || key === "reviewWhenReady" || key === "deferReview" || key === "finalResponse") {
       if (typeof item !== "boolean") throw new Error("Invalid week");
       if (key === "reviewWhenReady" && !["prepare_entry", "revise_entry", "reverse_entry"].includes(command.operation as string)) throw new Error("Invalid review option");
     } else if (
       typeof item !== "string" ||
       !item.trim() ||
-      item.length > (key === "evidence" ? 1000 : key === "work" ? 160 : 100)
+      item.length > (key === "evidence" ? 4000 : key === "work" ? 160 : 100)
     )
       throw new Error("Invalid field");
   }
-  for (const key of ["earned", "received", "amount"])
+  for (const key of ["earned", "received", "amount", "dailyRate"])
     if (command[key] !== undefined) decimalPaise(command[key] as string);
   if (command.employerId && command.employerName)
     throw new Error("Conflicting employer");
@@ -187,10 +195,14 @@ export function validateCommand(value: unknown): Command {
     )
   )
     throw new Error("Query fields on a write proposal");
-  if (command.amount && (command.earned || command.received))
+  if (command.amount && (command.earned || command.received || command.dailyRate))
     throw new Error("Conflicting amounts");
-  if (command.date) {
-    const date = command.date as string;
+  if ((command.dailyRate === undefined) !== (command.workDays === undefined) || (command.dailyRate !== undefined && command.earned !== undefined))
+    throw new Error("Provide a daily rate and number of days together, without a guessed total");
+  if (["earnedDate", "receivedDate", "dailyRate", "workDays", "deferReview"].some(key => command[key] !== undefined) &&
+      !["prepare_entry", "revise_entry"].includes(command.operation as string)) throw new Error("Entry fields require an entry proposal");
+  for (const field of ["date", "earnedDate", "receivedDate"]) if (command[field]) {
+    const date = command[field] as string;
     if (
       !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
       new Date(date + "T12:00:00Z").toISOString().slice(0, 10) !== date
