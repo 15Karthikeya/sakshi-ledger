@@ -235,25 +235,48 @@ tested, per instruction. Its regression code is updated for later verification.
 
 ## Unified conversations
 
-The `.env.example` selects `VOICE_PROFILE=sakshi_sarvam_nvidia`: Sarvam speech
-and NVIDIA-hosted GLM-5.3-Flash, with the existing Groq catalog model configured as backup.
-Model selections live in `voice-runtime/config/profiles/sakshi_sarvam_nvidia.yaml`;
-endpoints live in `voice-runtime/config/providers/nvidia.yaml` and `groq.yaml`.
-Sarvam STT/TTS models, voice and language are also selected in that profile;
-its supported options live in `voice-runtime/config/providers/sarvam.yaml`.
-Keep credentials and fallback/retry switches in `.env`; model and endpoint overrides
-are unnecessary. Supply NVIDIA_API_KEY and GROQ_API_KEY once each. The fallback resolves its
-provider credential automatically; LLM_FALLBACK_API_KEY remains an optional override. For Groq-only use `sakshi_sarvam_groq` and remove the
-`LLM_FALLBACK_*` settings.
-`LLM_FALLBACK_MAX_RETRIES=1` uses the native SDK's initial attempt plus one retry
-for retryable errors before advancing to the backup. This retry limit applies to
-each LLM in the fallback chain, so Groq also has at most one retry. Speech retry
-settings are unchanged. Partial text/tool output is never automatically replayed
-against another provider. Permanent errors can skip directly to fallback. Native
-availability tracking can temporarily skip an unavailable primary and probes its
-recovery; a successful backup remains preferred within the current conversation
-to avoid repeated primary timeouts. A new conversation starts with the primary. No custom inference
-loop is added. This configuration has not yet been tested with a complete microphone-to-speaker conversation.
+The default native pipeline is Sarvam STT -> Groq GPT-OSS-20B -> Sarvam TTS,
+selected with `VOICE_PROFILE=sakshi_sarvam_groq`. Supply `SARVAM_API_KEY` and
+`GROQ_API_KEY` in root `.env`, enable `LIVEKIT_ENABLED=true`, then run
+`npm run setup` once if dependencies are missing. Start `npm run backend` and
+`npm run dev` in separate terminals from the repository root. Keyless guest and
+offline notebook operation remain available without `.env`.
+
+NVIDIA remains available through `VOICE_PROFILE=sakshi_sarvam_nvidia` and its
+existing catalog. Automatic LLM fallback is off by default: leave
+`LLM_FALLBACK_PROVIDER` empty. Opt-in native fallback retains its existing partial
+output guard and may perform native provider recovery probes.
+
+LLM retries are zero independently of speech. `LLM_TIMEOUT_SECONDS=8` controls
+LLM attempts; `PROVIDER_TIMEOUT_SECONDS` and `PROVIDER_MAX_RETRIES` still control
+speech. `LLM_COMPLETION_TOKENS=768` caps completion including reasoning;
+GPT-OSS uses low reasoning. `LLM_CONTEXT_TOKENS=4000` includes instructions,
+tool schemas, working history and the completion reserve. Context is compacted
+again on **every** native LLM request, including tool continuations. Local `tiktoken` uses GPT-OSS's `o200k_harmony` BPE for serialized
+messages and schemas, with 256 tokens reserved for provider chat/tool framing.
+Provider stream usage replaces reservations with actual input/output totals.
+Other configured models use this tokenizer as an estimate; provider usage is
+authoritative. Tokenizer data is downloaded with existing setup assets, never
+during a voice turn. Oversized
+current turns fail visibly without truncating user input or authorization evidence.
+Full available device history and drafts are independent of the working copy;
+`notebook_context(history_offset=...)` retrieves bounded older history pages.
+
+`LLM_TOKENS_PER_MINUTE=8000` bounds a rolling reservation ledger shared across local workers.
+Every continuation reserves tokens. Unknown usage after cancellation/failure keeps
+the reservation for 60 seconds. Provider remaining/reset headers and Retry-After
+are respected; 429 does not trigger an immediate retry or background inference.
+Temporary failures keep the transport alive and mark the original request failed
+and resumable using **Continue request**. Recovery never automatically replays
+financial tools. A local SQLite ledger retains only token counts, timestamps and quota headers
+under a hashed provider identity, preserving cooldown/reservations across native
+reconnections and worker restarts. Separate hosts do not share this ledger;
+provider headers/429 remain authoritative for account-wide limits.
+An 8K TPM account cannot support unlimited turns or concurrent sessions.
+
+Structural diagnostics record per-turn call counts, preparation time, reserved
+and actual tokens, native TTFT/generation/STT/TTS/endpointing metrics, and disconnect
+reasons. No provider benchmarking was performed; test real speech latency manually.
 
 Consented online typing and speech use one native AgentSession and LLM tool loop.
 Typing bypasses STT. Muting the microphone keeps the conversation connected; a

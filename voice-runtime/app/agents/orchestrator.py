@@ -1,6 +1,8 @@
 """Single LiveKit agent; the SDK, not this module, runs the LLM tool loop."""
 
 import asyncio
+import logging
+import time
 from contextlib import suppress
 from uuid import uuid4
 
@@ -89,11 +91,16 @@ class Orchestrator:
             call_id = context.function_call.call_id
             if not definition.cancellation_safe:
                 context.disallow_interruptions()
+            started = time.monotonic()
             task = asyncio.create_task(
                 self.executor.execute(
                     definition.name, args, call_id=call_id, idempotency_key=key
                 )
             )
+            task.add_done_callback(lambda _: logging.getLogger("sakshi.voice").info(
+                "voice_metric type=tool name=%s duration_ms=%.1f",
+                definition.name, (time.monotonic() - started) * 1000,
+            ))
             try:
                 if definition.cancellation_safe:
                     await context.speech_handle.wait_if_not_interrupted([task])

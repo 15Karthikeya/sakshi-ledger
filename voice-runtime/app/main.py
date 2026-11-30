@@ -7,10 +7,10 @@ import os
 import sys
 import time
 from dataclasses import replace
-from pathlib import Path
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
-from livekit.agents import AgentServer, JobContext, cli, room_io
+from livekit.agents import Agent, AgentServer, APIError, JobContext, cli, room_io
 from livekit.agents.llm import FallbackAdapter, StopResponse
 
 from app.agents.orchestrator import MainAgent
@@ -20,6 +20,12 @@ from app.config.settings import ConfigurationError, load_settings
 from app.providers.factory import preload_provider_plugins
 from app.providers.pipeline import create_session
 from app.providers.registry import ProviderError, registry
+from app.services.llm_budget import (
+    BudgetUnavailable,
+    prepare_tokenizer,
+    provider_budget,
+    working_context,
+)
 from app.services.notebook import (
     NotebookBridge,
     heard_local_review,
@@ -40,6 +46,42 @@ class SakshiAgent(MainAgent):
     def __init__(self, settings, orchestrator, bridge):
         super().__init__(settings, orchestrator)
         self.bridge = bridge
+        self.voice_config = settings
+        self.llm_calls = {}
+
+    async def llm_node(self, chat_ctx, tools, model_settings):
+        options = self.voice_config.observability
+        quota = provider_budget(self.voice_config.llm)
+        turn = self.bridge.turn_id
+        self.llm_calls.setdefault(turn, 0)
+        if len(self.llm_calls) > 64:
+            self.llm_calls = {turn: self.llm_calls[turn]}
+        started = time.monotonic()
+        reservation = None
+        try:
+            budget = min(options.llm_context_tokens,
+                         quota.available(options.llm_tokens_per_minute))
+            work, tokens = working_context(chat_ctx, tools, budget,
+                                           options.llm_completion_tokens)
+            reservation = quota.reserve(tokens, options.llm_tokens_per_minute)
+            self.llm_calls[turn] += 1
+            logger.info("voice_metric type=llm_request call=%s reserved_tokens=%s preparation_ms=%.1f",
+                        self.llm_calls[turn], tokens, (time.monotonic() - started) * 1000)
+            async for chunk in Agent.default.llm_node(self, work, tools, model_settings):
+                if getattr(chunk, "usage", None) is not None:
+                    quota.reconcile(reservation, chunk.usage.total_tokens)
+                yield chunk
+        except (BudgetUnavailable, APIError) as error:
+            # No replay, background generation, or tool retry. Keep the request
+            # resumable using existing device receipts, even after partial output.
+            self.bridge.unavailable_turns.add(turn)
+            logger.info("voice_failure stage=llm_request cause=%s retained=true call=%s duration_ms=%.1f",
+                        type(error).__name__, self.llm_calls[turn], (time.monotonic() - started) * 1000)
+            yield "The voice provider is temporarily unavailable. Your request and draft are kept. Please try continuing shortly."
+        finally:
+            # Unknown usage (timeout/interruption) keeps the full reservation.
+            logger.info("voice_metric type=llm_node call=%s duration_ms=%.1f",
+                        self.llm_calls[turn], (time.monotonic() - started) * 1000)
 
     async def on_user_turn_completed(self, turn_ctx, new_message):
         text = new_message.text_content
@@ -175,6 +217,13 @@ async def voice_session(ctx: JobContext):
         # Log structural diagnostics only: vendor messages can include transcripts,
         # request bodies or secrets. Preserve native recovery and write guards.
         recoverable = getattr(error, "recoverable", False)
+        if getattr(error, "type", None) == "llm_error" and (
+            getattr(cause, "status_code", None) in {429, 408, 500, 502, 503, 504}
+            or type(cause).__name__ in {"APITimeoutError", "APIConnectionError"}
+        ):
+            # This marks session survivability, not permission to retry inference.
+            # The llm_node reports the failed turn; native speech remains usable.
+            error.recoverable = True
         logger.error(
             "voice_failure stage=%s cause=%s status=%s recoverable=%s",
             getattr(error, "type", "unknown"),
@@ -256,6 +305,15 @@ async def voice_session(ctx: JobContext):
             getattr(metadata, "model_name", None), timings,
         )
 
+    @session.on("conversation_item_added")
+    def turn_metrics(event):
+        values = getattr(event.item, "metrics", None) or {}
+        timings = {name: values[name] for name in (
+            "e2e_latency", "llm_node_ttft", "tts_node_ttfb", "playback_latency",
+        ) if isinstance(values.get(name), (int, float))}
+        if timings:
+            logger.info("voice_metric type=turn timings=%s", timings)
+
     @session.on("user_state_changed")
     def user_state(event):
         async def publish():
@@ -306,6 +364,8 @@ async def voice_session(ctx: JobContext):
 
 def create_server():
     download_only = "download-files" in sys.argv or "--help" in sys.argv
+    if "download-files" in sys.argv:
+        prepare_tokenizer()
     settings = None if download_only else load_settings()
     if settings:
         preload_provider_plugins(

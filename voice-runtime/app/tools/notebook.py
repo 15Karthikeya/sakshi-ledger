@@ -8,6 +8,8 @@ from app.tools.base import Schema, ToolDefinition
 
 
 class ContextInput(Schema):
+    history_offset: int | None = Field(default=None, ge=0, le=100000,
+                                      description="Read one older conversation page instead of notebook facts.")
     offset: int = Field(default=0, ge=0, le=100000)
     limit: int = Field(default=20, ge=1, le=50)
     search: str = Field(default="", max_length=100)
@@ -69,7 +71,9 @@ class NotebookResult(Schema):
 
 def notebook_tools(bridge):
     async def context(args, _ctx):
-        return NotebookResult(notebook=await bridge.context(**args.model_dump()))
+        if args.history_offset is not None:
+            return NotebookResult(notebook=await bridge.call("history", offset=args.history_offset))
+        return NotebookResult(notebook=await bridge.context(**args.model_dump(exclude={"history_offset"})))
 
     async def command(args, ctx):
         return NotebookResult(

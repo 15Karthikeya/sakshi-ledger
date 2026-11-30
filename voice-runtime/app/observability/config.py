@@ -9,6 +9,10 @@ class ObservabilitySettings:
     provider_retries: int = 0
     provider_timeout: float = 8
     llm_fallback_retries: int = 0
+    llm_timeout: float = 8
+    llm_context_tokens: int = 4000
+    llm_completion_tokens: int = 768
+    llm_tokens_per_minute: int = 8000
 
     @classmethod
     def from_env(cls, env):
@@ -21,14 +25,28 @@ class ObservabilitySettings:
             except ValueError:
                 raise ValueError(f"Invalid {key}") from None
 
+        def integer(key, default, low, high):
+            value = number(key, default, low, high)
+            if not value.is_integer():
+                raise ValueError(f"{key} must be an integer")
+            return int(value)
+
         retries = number("PROVIDER_MAX_RETRIES", 0, 0, 3)
         if not retries.is_integer():
             raise ValueError("PROVIDER_MAX_RETRIES must be an integer")
         fallback_retries = number("LLM_FALLBACK_MAX_RETRIES", 0, 0, 3)
         if not fallback_retries.is_integer():
             raise ValueError("LLM_FALLBACK_MAX_RETRIES must be an integer")
+        context = integer("LLM_CONTEXT_TOKENS", 4000, 1024, 128000)
+        completion = integer("LLM_COMPLETION_TOKENS", 768, 256, 4096)
+        if completion >= context:
+            raise ValueError("LLM_COMPLETION_TOKENS must be below LLM_CONTEXT_TOKENS")
         return cls(
             provider_retries=int(retries),
             provider_timeout=number("PROVIDER_TIMEOUT_SECONDS", 8, 1, 60),
             llm_fallback_retries=int(fallback_retries),
+            llm_timeout=number("LLM_TIMEOUT_SECONDS", 8, 1, 60),
+            llm_context_tokens=context,
+            llm_completion_tokens=completion,
+            llm_tokens_per_minute=integer("LLM_TOKENS_PER_MINUTE", 8000, 1024, 1000000),
         )

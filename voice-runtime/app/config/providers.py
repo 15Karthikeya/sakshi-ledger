@@ -30,6 +30,7 @@ class ProviderConfig:
     keyterms: tuple[str, ...] = field(default=(), repr=False)
     reasoning_effort: str = ""
     clear_thinking: bool | None = None
+    completion_tokens: int = 768
 
 
 @dataclass(frozen=True)

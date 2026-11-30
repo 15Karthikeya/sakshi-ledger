@@ -1,0 +1,194 @@
+"""Local-only budget and quota regressions; no provider requests."""
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+from livekit.agents.llm import ChatContext, FunctionCall, FunctionCallOutput
+
+from app.services.llm_budget import (
+    BudgetUnavailable,
+    ProviderBudget,
+    reset_seconds,
+    working_context,
+)
+
+
+def test_working_budget_keeps_current_evidence_and_tool_pairs_without_mutating_memory():
+    chat = ChatContext()
+    chat.add_message(role="system", content="Never invent authorization")
+    for _ in range(15):
+        chat.add_message(role="user", content="earlier request " * 50)
+        chat.add_message(role="assistant", content="earlier explanation " * 50)
+    evidence = "Yes, save the reviewed 500 rupees only."
+    chat.add_message(role="user", content=evidence)
+    chat.items.extend(
+        [
+            FunctionCall(call_id="one", name="notebook_command", arguments="{}"),
+            FunctionCallOutput(
+                call_id="one", name="notebook_command", output="saved", is_error=False
+            ),
+        ]
+    )
+    before = len(chat.items)
+    work, reserved = working_context(chat, [], 2000, 768)
+    assert reserved <= 2000
+    assert len(chat.items) == before
+    assert any(getattr(item, "text_content", None) == evidence for item in work.items)
+    assert {item.call_id for item in work.items if item.type == "function_call"} == {
+        "one"
+    }
+    assert {
+        item.call_id for item in work.items if item.type == "function_call_output"
+    } == {"one"}
+
+
+def test_oversized_current_input_is_never_truncated():
+    chat = ChatContext()
+    chat.add_message(role="user", content="అవును " * 1000)
+    with pytest.raises(BudgetUnavailable):
+        working_context(chat, [], 1000, 768)
+
+
+def test_each_continuation_reserves_and_actual_usage_reconciles():
+    quota = ProviderBudget()
+    first = quota.reserve(5000, 8000)
+    with pytest.raises(BudgetUnavailable):
+        quota.reserve(4000, 8000)
+    quota.reconcile(first, 2000)
+    quota.reserve(4000, 8000)
+    assert quota.available(8000) == 2000
+
+
+def test_headers_block_immediate_retry_and_respect_remaining_tokens():
+    quota = ProviderBudget()
+    asyncio.run(
+        quota.response(
+            SimpleNamespace(
+                status_code=200,
+                headers={
+                    "x-ratelimit-remaining-tokens": "100",
+                    "x-ratelimit-reset-tokens": "1m2s",
+                },
+            )
+        )
+    )
+    with pytest.raises(BudgetUnavailable):
+        quota.reserve(200, 8000)
+    asyncio.run(
+        quota.response(SimpleNamespace(status_code=429, headers={"retry-after": "30"}))
+    )
+    with pytest.raises(BudgetUnavailable):
+        quota.reserve(1, 8000)
+    assert reset_seconds("1m2.5s") == 62.5
+    assert reset_seconds("500ms") == 0.5
+
+
+def test_default_pipeline_has_no_fallback_and_separate_llm_timeout():
+    from app.config.settings import Settings
+
+    settings = Settings.from_env(
+        {
+            "LIVEKIT_URL": "ws://localhost:7880",
+            "LIVEKIT_API_KEY": "test",
+            "LIVEKIT_API_SECRET": "test",
+            "GROQ_API_KEY": "test",
+            "LLM_TIMEOUT_SECONDS": "4",
+            "PROVIDER_TIMEOUT_SECONDS": "12",
+        }
+    )
+    assert settings.llm.provider == "groq"
+    assert settings.llm.reasoning_effort == "low"
+    assert settings.fallbacks == ()
+    assert settings.observability.llm_timeout == 4
+    assert settings.observability.provider_timeout == 12
+
+
+def test_reservations_and_cooldown_survive_another_worker(tmp_path):
+    database = tmp_path / "quota.sqlite3"
+    first = ProviderBudget(database)
+    first.reserve(6000, 8000)
+    second = ProviderBudget(database)
+    assert second.available(8000) == 2000
+    with pytest.raises(BudgetUnavailable):
+        second.reserve(3000, 8000)
+    asyncio.run(
+        first.response(SimpleNamespace(status_code=429, headers={"retry-after": "30"}))
+    )
+    with pytest.raises(BudgetUnavailable):
+        second.reserve(1, 8000)
+
+
+def test_real_instructions_and_tools_leave_room_for_seven_short_exchanges():
+    from unittest.mock import MagicMock
+
+    from app.agents.orchestrator import MainAgent
+    from app.bootstrap import build_orchestrator
+    from app.config.settings import Settings
+
+    settings = Settings.from_env(
+        {
+            "LIVEKIT_URL": "ws://localhost:7880",
+            "LIVEKIT_API_KEY": "test",
+            "LIVEKIT_API_SECRET": "test",
+            "GROQ_API_KEY": "test",
+        }
+    )
+    agent = MainAgent(settings, build_orchestrator(settings, MagicMock()))
+    chat = ChatContext()
+    chat.add_message(role="system", content=agent.instructions)
+    for i in range(7):
+        chat.add_message(
+            role="user", content=f"Tell me about the earlier employer {i}."
+        )
+        chat.add_message(
+            role="assistant", content="Which period would you like to check?"
+        )
+    work, reserved = working_context(chat, agent.tools, 4000, 768)
+    assert reserved <= 4000
+    assert (
+        sum(item.type == "message" and item.role == "user" for item in work.items) == 7
+    )
+
+
+def test_native_node_failure_keeps_request_without_replay():
+    from unittest.mock import patch
+
+    from livekit.agents import Agent, APIConnectionError
+
+    from app.main import SakshiAgent
+    from app.observability.config import ObservabilitySettings
+
+    quota = ProviderBudget()
+    calls = []
+
+    async def failed(*args):
+        calls.append(True)
+        yield "Partial reply. "
+        raise APIConnectionError("test-only timeout")
+
+    async def check():
+        bridge = SimpleNamespace(turn_id="turn", unavailable_turns=set())
+        agent = SimpleNamespace(
+            voice_config=SimpleNamespace(
+                observability=ObservabilitySettings(), llm=None
+            ),
+            bridge=bridge,
+            llm_calls={},
+        )
+        chat = ChatContext()
+        chat.add_message(role="user", content="Keep this unanswered request")
+        with (
+            patch.object(Agent.default, "llm_node", failed),
+            patch("app.main.provider_budget", return_value=quota),
+        ):
+            chunks = [
+                chunk async for chunk in SakshiAgent.llm_node(agent, chat, [], None)
+            ]
+        assert calls == [True]
+        assert chunks[0] == "Partial reply. "
+        assert "request and draft are kept" in chunks[-1]
+        assert bridge.unavailable_turns == {"turn"}
+        assert quota.available(8000) < 8000  # Unknown billing stays reserved.
+
+    asyncio.run(check())
