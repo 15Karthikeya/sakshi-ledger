@@ -97,7 +97,7 @@ def register_catalogs(target, directory: Path = CONFIG_ROOT / "providers"):
             "sarvam",
             "sarvam_realtime",
         },
-        "llm": {"openai_compatible", "gemini"},
+        "llm": {"openai_compatible", "gemini", "sarvam"},
         "tts": {
             "sarvam",
             "groq_tts",

@@ -57,6 +57,7 @@ class SakshiAgent(MainAgent):
 
     async def llm_node(self, chat_ctx, tools, model_settings):
         options = self.voice_config.observability
+        token_limit = options.tokens_per_minute(self.voice_config.llm.provider)
         turn = self.bridge.turn_id
         turn_tag = hashlib.sha256(str(turn).encode()).hexdigest()[:12]
         self.llm_calls.setdefault(turn, 0)
@@ -68,14 +69,14 @@ class SakshiAgent(MainAgent):
             quota = provider_budget(self.voice_config.llm)
             work, tokens = working_context(chat_ctx, tools, options.llm_context_tokens,
                                            options.llm_completion_tokens)
-            available = quota.available(options.llm_tokens_per_minute)
+            available = quota.available(token_limit)
             if tokens > available:
                 try:
                     work, tokens = working_context(chat_ctx, tools, available,
                                                    options.llm_completion_tokens)
                 except ContextTooLarge:
-                    raise QuotaUnavailable(quota.retry_at(tokens, options.llm_tokens_per_minute)) from None
-            reservation = quota.reserve(tokens, options.llm_tokens_per_minute)
+                    raise QuotaUnavailable(quota.retry_at(tokens, token_limit)) from None
+            reservation = quota.reserve(tokens, token_limit)
             reservation_context = active_reservation.set(reservation)
             self.llm_calls[turn] += 1
             current_user = max((i for i, item in enumerate(work.items) if item.type == "message" and item.role == "user"), default=0)
@@ -106,7 +107,7 @@ class SakshiAgent(MainAgent):
                 reason, retry_at = ("capacity", time.time() + 2) if "busy" in str(error) else ("permanent", None)
             elif status == 429:
                 reason = "rate_limit"
-                retry_at = quota.retry_at(tokens, options.llm_tokens_per_minute) if quota else time.time() + 60
+                retry_at = quota.retry_at(tokens, token_limit) if quota else time.time() + 60
             elif status is not None and status not in {408, 500, 502, 503, 504}:
                 reason, retry_at = "permanent", None
             elif status is None and type(error).__name__ == "APIConnectionError":
@@ -430,6 +431,10 @@ def create_server():
         prepare_tokenizer()
     settings = None if download_only else load_settings()
     if settings:
+        spec = registry.get("llm", settings.llm.provider)
+        model = settings.llm.model if settings.llm.model in spec.model_metadata else "custom_model_not_catalogued"
+        print(f"Voice LLM: provider={settings.llm.provider} model={model} "
+              f"local_tokens_per_minute={settings.observability.tokens_per_minute(settings.llm.provider)}", flush=True)
         preload_provider_plugins(
             (settings.stt, settings.llm, settings.tts, *settings.fallbacks)
         )

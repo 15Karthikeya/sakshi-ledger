@@ -438,3 +438,67 @@ updated. See [integration details and the remaining typed transport boundary](do
 Typed online input still requires the shared LiveKit session; it has not been
 replaced with a separate model executor. This round ran compilation/syntax checks,
 not Docker builds, provider calls or end-to-end tests.
+
+## Optional all-Sarvam voice profile
+
+Groq remains the repository default. To use Sarvam STT → Sarvam Conversations LLM
+→ Sarvam TTS, set these values in your private root `.env`:
+
+```dotenv
+VOICE_PROFILE=sakshi_sarvam_sarvam
+SARVAM_API_KEY=your-existing-private-key
+SARVAM_LLM_TOKENS_PER_MINUTE=120000
+```
+
+The key is shared by all three Sarvam stages. The new profile keeps `saaras:v4`,
+`bulbul:v3`, `shubh`, Telugu and VAD settings identical to `sakshi_sarvam_groq`.
+Only the LLM changes to `sarvam-105b-conversations`. Switch back by setting
+`VOICE_PROFILE=sakshi_sarvam_groq`. Remove any explicit `LLM_PROVIDER`, `LLM_MODEL`
+or `LLM_BASE_URL` overrides before switching profiles. No automatic cross-provider
+fallback is enabled. Voice still requires `LIVEKIT_ENABLED=true`; keyless notebook
+startup remains available.
+
+To select the alternative `sarvam-105b` with the existing override mechanism, use
+the Sarvam profile plus `VOICE_PROFILE_ALLOW_OVERRIDES=true` and
+`LLM_MODEL=sarvam-105b`. Remove that model override and restore
+`VOICE_PROFILE_ALLOW_OVERRIDES=false` to return to Conversations.
+
+The installed/pinned LiveKit Sarvam plugin `1.8.12` supports both models. This
+integration uses its native streaming, tool-call/tool-result parsing, cancellation
+and usage metrics against `https://api.sarvam.ai/v1/chat/completions`, documented
+for both models. It sends `max_tokens` from `LLM_COMPLETION_TOKENS`, without Groq
+reasoning/chat-template parameters. A Sarvam-only SDK request filter removes
+unsupported `stream_options`, `max_completion_tokens` and `service_tier` injected
+by the shared stream path. No package upgrade is required.
+
+`SARVAM_LLM_TOKENS_PER_MINUTE` is a configurable **local protective budget**, not a
+guaranteed Sarvam API quota. `LLM_TOKENS_PER_MINUTE=8000` retains its existing Groq
+behavior and does not limit the selected Sarvam LLM. Context/completion bounds,
+provider cooldown headers, bounded recovery, timeout/error handling and financial
+tools remain shared. Sarvam token estimates use the existing tokenizer and are
+approximate; actual usage is reconciled when returned by the provider. Missing
+usage remains conservatively reserved. API access, credits and real speech/tool
+quality require your runtime verification. Conversations has a documented 32K
+context window; the default application context remains bounded to 4K.
+
+After stopping a previous backend/container that occupies the local ports, start
+the updated native application in two PowerShell terminals from the project root:
+
+```powershell
+npm.cmd run backend
+```
+
+```powershell
+npm.cmd run dev
+```
+
+Open the Vite URL printed in the second terminal (normally http://localhost:5173).
+The backend startup prints the selected LLM provider, catalog model and local token
+budget without credentials. Existing Docker images require a future rebuild to
+include this source change; recreating an old image only changes its environment.
+Docker configuration and networking are unchanged, and no Docker build or live
+provider inference was run for this integration.
+
+References: [LiveKit Sarvam plugin](https://docs.livekit.io/agents/models/llm/sarvam/),
+[Sarvam model capabilities](https://docs.sarvam.ai/api/token-factory/models/sarvam-105b),
+[Sarvam V1 API](https://docs.sarvam.ai/api-reference/chat/chat-completions-v1).

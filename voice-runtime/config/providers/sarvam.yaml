@@ -48,6 +48,37 @@
       },
       "docs": "https://docs.livekit.io/agents/models/stt/sarvam/"
     },
+    "llm": {
+      "adapter": "sarvam",
+      "api_key_env": "SARVAM_API_KEY",
+      "default_model": "sarvam-105b-conversations",
+      "base_url": "https://api.sarvam.ai/v1",
+      "capabilities": {
+        "streaming": true,
+        "tool_calling": true,
+        "multilingual": true,
+        "cancellation": true
+      },
+      "models": {
+        "sarvam-105b-conversations": {
+          "capabilities": {
+            "streaming": true,
+            "tool_calling": true,
+            "multilingual": true,
+            "cancellation": true
+          }
+        },
+        "sarvam-105b": {
+          "capabilities": {
+            "streaming": true,
+            "tool_calling": true,
+            "multilingual": true,
+            "cancellation": true
+          }
+        }
+      },
+      "docs": "https://docs.livekit.io/agents/models/llm/sarvam/"
+    },
     "tts": {
       "adapter": "sarvam",
       "api_key_env": "SARVAM_API_KEY",

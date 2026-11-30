@@ -1,0 +1,15 @@
+version: 1
+name: sakshi_sarvam_sarvam
+stt:
+  provider: sarvam
+  model: "saaras:v4"
+  language: te-IN
+llm:
+  provider: sarvam
+  model: sarvam-105b-conversations
+tts:
+  provider: sarvam
+  model: "bulbul:v3"
+  voice: shubh
+  language: te-IN
+turn_detection: vad

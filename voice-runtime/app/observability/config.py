@@ -13,6 +13,10 @@ class ObservabilitySettings:
     llm_context_tokens: int = 4000
     llm_completion_tokens: int = 768
     llm_tokens_per_minute: int = 8000
+    sarvam_llm_tokens_per_minute: int = 120000
+
+    def tokens_per_minute(self, provider: str) -> int:
+        return self.sarvam_llm_tokens_per_minute if provider == "sarvam" else self.llm_tokens_per_minute
 
     @classmethod
     def from_env(cls, env):
@@ -49,4 +53,5 @@ class ObservabilitySettings:
             llm_context_tokens=context,
             llm_completion_tokens=completion,
             llm_tokens_per_minute=integer("LLM_TOKENS_PER_MINUTE", 8000, 1024, 1000000),
+            sarvam_llm_tokens_per_minute=integer("SARVAM_LLM_TOKENS_PER_MINUTE", 120000, 1024, 1000000),
         )
