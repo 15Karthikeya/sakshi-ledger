@@ -4,6 +4,118 @@ async function selectEnglish(page: Page) {
   await page.getByRole("combobox").selectOption("en-IN");
 }
 
+test("settings closes through its arrow, gear, return action and browser history", async ({ page }) => {
+  await page.goto("/");
+  await selectEnglish(page);
+  await page.getByRole("button", { name: "Continue as Guest" }).click();
+  await page.getByRole("button", { name: "Open demo notebook" }).click();
+  const gear = page.getByRole("button", { name: "Settings", exact: true });
+  const nav = page.getByRole("navigation", { name: "Main navigation" });
+  await nav.getByRole("button", { name: "Ledger", exact: true }).click();
+  const search = page.getByRole("textbox", { name: "Search employers" });
+  await search.fill("Lakshmi");
+  await gear.click();
+  await expect(page).toHaveURL(/\/app\/settings$/);
+  await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeFocused();
+  await expect(gear).toHaveAttribute("aria-expanded", "true");
+  await expect(nav).toHaveCount(0);
+  await page.getByText("Help and support", { exact: true }).click();
+  await expect(page.getByText(/Check the name, amount and date/i)).toBeVisible();
+  await page.getByText("About Sakshi", { exact: true }).click();
+  await expect(page.getByText(/Records live only on this device/i)).toBeVisible();
+  const historyLength = await page.evaluate(() => history.length);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(nav.getByRole("button", { name: "Ledger" })).toHaveAttribute("aria-current", "page");
+  await expect(search).toHaveValue("Lakshmi");
+  await expect(gear).toBeFocused();
+  await gear.click();
+  expect(await page.evaluate(() => history.length)).toBe(historyLength);
+  await gear.click();
+  await expect(search).toBeVisible();
+
+  await nav.getByRole("button", { name: "Statement", exact: true }).click();
+  const employer = page.getByLabel("Employer", { exact: true });
+  await employer.selectOption({ label: "Lakshmi" });
+  await gear.click();
+  await page.getByRole("button", { name: "Back to Statement", exact: true }).click();
+  await expect(employer.locator("option:checked")).toHaveText("Lakshmi");
+  await page.getByRole("button", { name: "Preview statement", exact: true }).click();
+  await expect(page.locator("#statement-print")).toBeFocused();
+  await gear.click();
+  await page.goBack();
+  await expect(nav.getByRole("button", { name: "Statement" })).toHaveAttribute("aria-current", "page");
+  await page.goForward();
+  await expect(gear).toHaveAttribute("aria-expanded", "true");
+  await page.reload();
+  await page.getByRole("button", { name: "Back to Statement", exact: true }).click();
+  await expect(nav.getByRole("button", { name: "Statement" })).toHaveAttribute("aria-current", "page");
+});
+
+test("welcome and notebook surfaces stay within the viewport across phone and tablet widths", async ({ page }) => {
+  const widths = [320, 360, 375, 390, 414, 768, 1280];
+  async function checkWidths() {
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await page.evaluate(() => {
+        const main = document.querySelector("main")!;
+        return document.documentElement.scrollWidth <= innerWidth && main.scrollWidth <= main.clientWidth;
+      })).toBe(true);
+    }
+  }
+  await page.goto("/");
+  await selectEnglish(page);
+  await checkWidths();
+  await page.getByRole("button", { name: "Continue as Guest" }).click();
+  await checkWidths();
+  await page.getByRole("button", { name: "Open demo notebook" }).click();
+  await expect(page.getByRole("button", { name: "Tap and speak" })).toBeVisible();
+  await checkWidths();
+  await page.getByRole("button", { name: "Ledger", exact: true }).click();
+  await checkWidths();
+  await page.getByRole("button", { name: "Statement", exact: true }).click();
+  await expect(page.locator("#statement-print")).toBeVisible();
+  await checkWidths();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByLabel("Language", { exact: true })).toBeVisible();
+  await checkWidths();
+});
+
+test("mobile examples preview their text and the ledger links to the employer's statement", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.goto("/");
+  await selectEnglish(page);
+  await page.getByRole("button", { name: "Continue as Guest" }).click();
+  await page.getByRole("button", { name: "Open demo notebook" }).click();
+  const composer = page.getByLabel("Type your entry");
+  await expect(page.getByRole("button", { name: "Tap and speak", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Record work" })).toBeHidden();
+  await page.getByText("Try an example", { exact: true }).click();
+  for (const [name, message] of [
+    ["Record work", "I worked for Lakshmi and earned 500 rupees"],
+    ["Record payment", "Lakshmi paid me 200 rupees"],
+    ["Ask balance", "How much does Lakshmi owe me?"],
+    ["Ask for statement", "Show me a statement for Lakshmi"],
+  ]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(composer).toHaveValue(message);
+    await expect(page.getByRole("log")).toBeHidden();
+  }
+  await expect(page.locator(".conversation-totals .balance-display")).toHaveText("₹500");
+
+  await page.getByRole("button", { name: "Ledger", exact: true }).click();
+  await page.getByText("Filter dates", { exact: true }).click();
+  await page.getByRole("button", { name: "1 week", exact: true }).click();
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.getByLabel("From", { exact: true })).toBeHidden();
+  await page.locator(".ledger-card button").click();
+  await page.getByRole("button", { name: "View statement", exact: true }).click();
+  const statement = page.locator("#statement-print");
+  await expect(statement).toContainText("Lakshmi");
+  await expect(statement.locator(".statement-totals")).toContainText("₹500");
+  await expect(statement.locator(".statement-mobile")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
 test("keyless guest can use sample ledger and preview a labelled statement", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("lang", "te-IN");
@@ -83,10 +195,11 @@ test("OTP checks format, handles failure, resumes on refresh and opens a separat
   await page.getByRole("button", { name: "Ledger", exact: true }).click();
   await expect(page.locator(".ledger-card")).toHaveCount(0);
   await page.reload();
-  await expect(page.getByLabel("Type your entry")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ledger", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.locator(".ledger-screen")).toBeVisible();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("heading", { name: "Welcome to Sakshi" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your work. Your record. Your proof." })).toBeVisible();
   await page.goto("/app");
   await expect(page).toHaveURL(/\/$/);
 });

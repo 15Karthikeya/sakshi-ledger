@@ -1,5 +1,13 @@
 import { test, expect, type Page } from "@playwright/test";
 
+const voiceReady = { voice: { textReady: true, speechReady: true, providersConfigured: { tts: true } } };
+const settings = (page: Page) => page.getByRole("button", { name: "Settings", exact: true });
+
+async function home(page: Page) {
+  if (await settings(page).getAttribute("aria-expanded") === "true") await settings(page).click();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+}
+
 async function english(page: Page) {
   await page.addInitScript(() => {
     sessionStorage.setItem("sakshi.notebook", "legacy");
@@ -24,7 +32,7 @@ async function english(page: Page) {
 }
 async function command(page: Page, text: string) {
   if (!(await page.getByLabel("Type your entry").isVisible()))
-    await page.getByRole("button", { name: "Speak", exact: true }).click();
+    await home(page);
   await page.getByLabel("Type your entry").fill(text);
   await page.getByRole("button", { name: "Send", exact: true }).click();
 }
@@ -105,7 +113,7 @@ test("selected language persists and consent traps focus then restores it", asyn
   await english(page);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByLabel("Language", { exact: true }).selectOption("hi-IN");
-  await page.locator("nav button").first().click();
+  await page.getByRole("button", { name: "वापस", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", "hi-IN");
   await page.getByRole("button", { name: "दबाकर बोलें", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "माइक्रोफ़ोन इस्तेमाल करें?" });
@@ -247,7 +255,7 @@ test("denied microphone recovers to typing without starting another recognition 
       .getByRole("button", { name: "Tap and speak", exact: true })
       .isVisible())
   )
-    await page.getByRole("button", { name: "Speak", exact: true }).click();
+    await home(page);
   await page
     .getByRole("button", { name: "Tap and speak", exact: true })
     .click();
@@ -267,7 +275,7 @@ test("Telugu labels fit and statement print output uses the same localized data"
   await addWork(page);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByLabel("Language", { exact: true }).selectOption("te-IN");
-  await page.locator("nav button").first().click();
+  await page.getByRole("button", { name: "వెనక్కి", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", "te-IN");
   await expect(page.getByText("రావాల్సిన మొత్తం")).toBeVisible();
   await page.screenshot({
@@ -340,7 +348,7 @@ test("a late spoken yes after leaving Speak cannot save the old draft", async ({
       .getByRole("button", { name: "Tap and speak", exact: true })
       .isVisible())
   )
-    await page.getByRole("button", { name: "Speak", exact: true }).click();
+    await home(page);
   await page
     .getByRole("button", { name: "Tap and speak", exact: true })
     .click();
@@ -364,7 +372,7 @@ test("a late spoken yes after leaving Speak cannot save the old draft", async ({
     recognition.onresult({ results: [[{ transcript: "yes" }]] });
     recognition.onend();
   });
-  await expect(page.locator(".balance-display")).toHaveText("₹550");
+  await expect(page.locator(".ledger-screen .balance-display")).toHaveText("₹550");
 });
 
 test("cloud readback requires explicit opt-in for typed replies and can be revoked", async ({
@@ -372,7 +380,7 @@ test("cloud readback requires explicit opt-in for typed replies and can be revok
 }) => {
   let requests = 0;
   await page.route("**/api/health", (route) =>
-    route.fulfill({ json: { livekit: true } }),
+    route.fulfill({ json: voiceReady }),
   );
   await page.route("**/api/voice-session", (route) => {
     requests++;
@@ -417,7 +425,7 @@ test("microphone provider failure offers fallback but waits for separate consent
   page,
 }) => {
   await page.route("**/api/health", (route) =>
-    route.fulfill({ json: { livekit: true } }),
+    route.fulfill({ json: voiceReady }),
   );
   await page.route("**/api/voice-session", (route) =>
     route.fulfill({ status: 503, json: { error: "test unavailable" } }),
@@ -451,7 +459,7 @@ test("microphone provider failure offers fallback but waits for separate consent
       .getByRole("button", { name: "Tap and speak", exact: true })
       .isVisible())
   )
-    await page.getByRole("button", { name: "Speak", exact: true }).click();
+    await home(page);
   await page
     .getByRole("button", { name: "Tap and speak", exact: true })
     .click();
@@ -492,7 +500,7 @@ test("unavailable native conversation falls back to the local notebook without r
 }) => {
   let starts = 0;
   await page.route("**/api/health", (route) =>
-    route.fulfill({ json: { livekit: true } }),
+    route.fulfill({ json: voiceReady }),
   );
   await page.route("**/api/voice-session", (route) => {
     starts++;
@@ -503,6 +511,8 @@ test("unavailable native conversation falls back to the local notebook without r
   await page
     .getByRole("checkbox", { name: "Help understand my words", exact: false })
     .check();
+  await command(page, "Nirmala earned 750");
+  await page.getByRole("button", { name: "Use offline compatibility", exact: true }).click();
   await command(page, "Nirmala earned 750");
   await command(page, "yes");
   await command(page, "yes");
@@ -519,7 +529,7 @@ test("leaving Speak cancels native session startup without creating a late draft
   let requested = false,
     release!: () => void;
   await page.route("**/api/health", (route) =>
-    route.fulfill({ json: { livekit: true } }),
+    route.fulfill({ json: voiceReady }),
   );
   await page.route("**/api/voice-session", async (route) => {
     requested = true;
@@ -537,7 +547,7 @@ test("leaving Speak cancels native session startup without creating a late draft
   await expect.poll(() => requested).toBe(true);
   await page.getByRole("button", { name: "Ledger", exact: true }).click();
   release();
-  await page.getByRole("button", { name: "Speak", exact: true }).click();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
   await expect(page.getByLabel("Type your entry")).toBeEnabled();
   await expect(page.locator(".review-card")).toHaveCount(0);
   await expect(page.locator(".balance-display")).toHaveText("₹0");
@@ -548,7 +558,7 @@ test("LiveKit needs explicit session consent and a failed session recovers to ty
 }) => {
   let calls = 0;
   await page.route("**/api/health", (route) =>
-    route.fulfill({ json: { livekit: true, llm: false, sarvam: false } }),
+    route.fulfill({ json: voiceReady }),
   );
   await page.route("**/api/voice-session", (route) => {
     calls++;
@@ -580,6 +590,7 @@ test("LiveKit needs explicit session consent and a failed session recovers to ty
   await start.click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect.poll(() => calls).toBe(2);
+  await page.getByRole("button", { name: "Use offline compatibility", exact: true }).click();
   await command(page, "Nirmala earned 500");
   await expect(page.locator(".chat-line.assistant").last()).toBeVisible();
 });
@@ -599,7 +610,7 @@ test("preferences are separate from recording and preserve an unconfirmed draft"
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(page.getByLabel("Language", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Type your entry")).toHaveCount(0);
-  await page.getByRole("button", { name: "Speak", exact: true }).click();
+  await page.getByRole("button", { name: "Back to Home", exact: true }).click();
   await expect(page.locator(".review-card")).toBeVisible();
   await expect(page.locator(".balance-display")).toHaveText("₹0");
   await page.getByRole("button", { name: "Yes, save", exact: true }).click();
@@ -647,7 +658,7 @@ test("employer overview opens a separate timeline with partial payments and runn
     );
   }
   await expect(page.locator(".balance-display")).toHaveText("₹200");
-  await expect(page.locator(".conversation-totals > div").nth(1)).toContainText(
+  await expect(page.locator(".conversation-totals .received")).toContainText(
     "₹800",
   );
   await command(page, "Anjali earned 700");
@@ -678,13 +689,14 @@ test("employer overview opens a separate timeline with partial payments and runn
     path: "test-results/employer-timeline.png",
     fullPage: true,
   });
-  await page.getByLabel("From", { exact: true }).fill("2026-11-30");
+  await page.getByText("Filter dates", { exact: true }).click();
+  await page.getByLabel("From", { exact: true }).fill("2099-12-31");
   await expect(page.getByRole("alert")).toBeVisible();
   await page
     .getByRole("button", { name: "Back to employers", exact: true })
     .click();
   await expect(page.locator(".ledger-card")).toHaveCount(2);
-  await expect(page.locator(".balance-display")).toHaveText("₹900");
+  await expect(page.locator(".ledger-screen .balance-display")).toHaveText("₹900");
   await page.getByRole("button", { name: "Statement", exact: true }).click();
   await expect(page.locator(".statement-page")).toHaveCount(2);
   await page
@@ -738,9 +750,9 @@ test("conversation keeps recent context visible while totals and input stay fixe
   await expect(page.getByLabel("Type your entry")).toBeInViewport();
   await expect(page.locator(".conversation-totals")).toBeInViewport();
   await page.getByRole("button", { name: "Ledger", exact: true }).click();
-  await page.getByRole("button", { name: "Speak", exact: true }).click();
+  await page.getByRole("button", { name: "Home", exact: true }).click();
   await expect(page.locator(".chat-line")).toHaveCount(60);
-  await page.getByRole("button", { name: "Expand voice", exact: true }).click();
+  await expect(page.getByRole("log")).toBeVisible();
   await expect(page.locator(".chat-line.assistant").last()).toBeInViewport();
   await page.screenshot({
     path: "test-results/conversation-small.png",
@@ -783,6 +795,7 @@ test("sketch history opens full-screen transaction details and export choices ap
   await page.getByRole("button", { name: "Ledger", exact: true }).click();
   await page.locator(".ledger-card button").click();
   await expect(page.getByLabel("Employer", { exact: true })).toBeVisible();
+  await page.getByText("Filter dates", { exact: true }).click();
   await expect(page.getByLabel("From", { exact: true })).toBeVisible();
   const transaction = page
     .getByRole("button", { name: /Transaction details:/ })
@@ -801,6 +814,7 @@ test("sketch history opens full-screen transaction details and export choices ap
   await expect(dialog).toHaveCount(0);
   await expect(transaction).toBeFocused();
   await page.getByRole("button", { name: "Statement", exact: true }).click();
+  await page.getByText("Filter dates", { exact: true }).click();
   for (const name of [
     "All time",
     "1 week",
@@ -858,7 +872,7 @@ test("sketch layouts fit phone and desktop widths without horizontal scrolling",
   await addWork(page);
   for (const width of [320, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const tab of ["Speak", "Ledger", "Statement"]) {
+    for (const tab of ["Home", "Ledger", "Statement"]) {
       await page.getByRole("button", { name: tab, exact: true }).click();
       expect(
         await page.evaluate(
@@ -891,7 +905,7 @@ test("manual voice collapse survives recognition and reply, then fresh capture o
   });
   await english(page);
   await page
-    .getByRole("button", { name: "Voice control", exact: true })
+    .getByRole("button", { name: "Tap and speak", exact: true })
     .click();
   await page
     .getByRole("dialog")
@@ -943,8 +957,10 @@ test("translated totals align with responsive phone and laptop navigation", asyn
       await page.setViewportSize({ width, height: 844 });
       const positions = await page
         .locator(".conversation-totals strong")
-        .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().top));
-      expect(Math.max(...positions) - Math.min(...positions)).toBeLessThan(1);
+        .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().bottom));
+      const sameRow = width < 600 ? positions.slice(1) : positions;
+      expect(Math.max(...sameRow) - Math.min(...sameRow)).toBeLessThan(1);
+      if (width < 600) expect(positions[0]).toBeLessThan(positions[1]);
       const nav = await page.locator(".app-shell > nav").boundingBox();
       expect(nav!.y + nav!.height).toBeLessThanOrEqual(845);
       if (width < 900) expect(nav!.y).toBeGreaterThan(700);
