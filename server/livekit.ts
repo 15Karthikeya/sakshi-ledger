@@ -8,7 +8,7 @@ import {
 
 export function liveVoiceAvailable(env: NodeJS.ProcessEnv = process.env) {
   return (
-    env.NODE_ENV === "development" &&
+    (env.NODE_ENV === "development" || (env.SAKSHI_CONTAINER === "true" && env.SAKSHI_MANAGED_BACKEND === "true")) &&
     env.LIVEKIT_ENABLED === "true" &&
     !!(env.LIVEKIT_URL && env.LIVEKIT_API_KEY && env.LIVEKIT_API_SECRET)
   );

@@ -31,7 +31,7 @@ export function configuration({ strictVoice = true } = {}) {
   };
   for (const [key, value] of Object.entries(defaults))
     if (!env[key]?.trim()) env[key] = value;
-  env.NODE_ENV = "development";
+  env.NODE_ENV = env.SAKSHI_CONTAINER === "true" ? "production" : "development";
   env.SAKSHI_MANAGED_BACKEND = "true";
   env.VOICE_WORKER_HOST = "127.0.0.1";
   const apiPort = Number(env.PORT);

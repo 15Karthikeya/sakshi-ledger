@@ -10,5 +10,8 @@ dist-server
 **/.venv
 **/__pycache__
 **/.pytest_cache
-*.py
-voice-runtime
+.local
+.codex
+.agents
+attachments
+voice-runtime/tests
