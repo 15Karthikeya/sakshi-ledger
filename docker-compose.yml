@@ -9,8 +9,8 @@ services:
     ports:
       - "127.0.0.1:3000:3000"
       - "127.0.0.1:7880:7880"
-      - "127.0.0.1:7881:7881"
-      - "127.0.0.1:7882:7882/udp"
+      - "${LIVEKIT_HOST_IP:-127.0.0.1}:7881:7881"
+      - "${LIVEKIT_HOST_IP:-127.0.0.1}:7882:7882/udp"
     environment:
       NODE_ENV: production
       SAKSHI_CONTAINER: "true"
@@ -20,8 +20,10 @@ services:
       LIVEKIT_API_KEY: "${LIVEKIT_API_KEY:-devkey}"
       LIVEKIT_API_SECRET: "${LIVEKIT_API_SECRET:-secret}"
       LIVEKIT_BINARY: /usr/local/bin/livekit-server
-      # Local Docker Desktop: prefer the published TCP media path.
-      LIVEKIT_FORCE_TCP: "${LIVEKIT_FORCE_TCP:-true}"
+      # Advertise the same host IPv4 address used to publish media ports.
+      LIVEKIT_HOST_IP: "${LIVEKIT_HOST_IP:-127.0.0.1}"
+      # Offer UDP media with TCP fallback; force TCP only as an explicit override.
+      LIVEKIT_FORCE_TCP: "${LIVEKIT_FORCE_TCP:-false}"
       VOICE_WORKER_PORT: "8788"
       AGENT_NAME: sakshi-voice
       VOICE_IP_PER_MINUTE: "${VOICE_IP_PER_MINUTE:-40}"

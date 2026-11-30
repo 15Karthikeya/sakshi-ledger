@@ -121,7 +121,10 @@ export function mediaConfig(env) {
     bind_addresses: [env.SAKSHI_CONTAINER === "true" ? "0.0.0.0" : "127.0.0.1"],
     keys: { [env.LIVEKIT_API_KEY]: env.LIVEKIT_API_SECRET },
     rtc: {
-      node_ip: "127.0.0.1",
+      node_ip: env.SAKSHI_CONTAINER === "true"
+        ? env.LIVEKIT_HOST_IP || "127.0.0.1"
+        : "127.0.0.1",
+      ...(env.SAKSHI_CONTAINER === "true" ? { advertise_internal_ip: true } : {}),
       use_external_ip: false,
       enable_loopback_candidate: true,
       tcp_port: port + 1,

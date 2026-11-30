@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 import { createHash } from "node:crypto";
+import { isIPv4 } from "node:net";
 
 export const root = fileURLToPath(new URL("../../", import.meta.url));
 export const runtime = path.join(root, "voice-runtime");
@@ -40,6 +41,11 @@ export function configuration({ strictVoice = true } = {}) {
   // Speech configuration is optional for the offline notebook/API. Setup still
   // validates it strictly; the backend reports degradation instead of crashing.
   try {
+    if (env.SAKSHI_CONTAINER === "true") {
+      env.LIVEKIT_HOST_IP = env.LIVEKIT_HOST_IP?.trim() || "127.0.0.1";
+      if (!isIPv4(env.LIVEKIT_HOST_IP) || ["0.0.0.0", "255.255.255.255"].includes(env.LIVEKIT_HOST_IP))
+        throw new Error("LIVEKIT_HOST_IP must be a reachable host IPv4 address.");
+    }
     const workerPort = Number(env.VOICE_WORKER_PORT);
     if (!Number.isInteger(workerPort) || workerPort < 1024 || workerPort > 65535)
       throw new Error("Invalid voice worker port");
@@ -79,7 +85,7 @@ export function configuration({ strictVoice = true } = {}) {
     if (env.AGENT_NAME !== "sakshi-voice")
       throw new Error("AGENT_NAME must match Sakshi dispatch: sakshi-voice.");
   } catch {
-    if (strictVoice) throw new Error("Invalid local voice configuration. Check LIVEKIT_URL, AGENT_NAME and distinct API/media/worker ports in root .env.");
+    if (strictVoice) throw new Error("Invalid local voice configuration. Check LIVEKIT_URL, LIVEKIT_HOST_IP (Docker), AGENT_NAME and distinct API/media/worker ports in root .env.");
     env.SAKSHI_VOICE_CONFIGURATION_ERROR = "invalid_voice_configuration";
   }
   return env;

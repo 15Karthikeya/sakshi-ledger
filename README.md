@@ -203,11 +203,33 @@ docker compose logs -f sakshi
 ```
 
 Open **http://localhost:3000** and grant microphone permission. Compose 2.24 or newer
-is required for the optional env file. Published ports bind only to host loopback:
-3000 (app), 7880 (signalling), 7881 TCP and 7882 UDP (media). Worker health remains
-private. LiveKit advertises loopback deliberately: this configuration supports
-testing on the Docker host, not phones, LAN access or public hosting. Microphone
-capture requires a browser secure context; localhost is supported.
+is required for the optional env file. App port 3000 and signalling port 7880 bind
+only to host loopback. Media ports 7881 TCP and 7882 UDP bind to `LIVEKIT_HOST_IP`
+(default `127.0.0.1`), and LiveKit advertises that same address with internal IP
+advertisement enabled. UDP is enabled with TCP fallback; `LIVEKIT_FORCE_TCP=true`
+is an optional TCP-only override. Worker health remains private.
+
+On Docker Desktop, if loopback media fails, set `LIVEKIT_HOST_IP` to your computer's
+active LAN IPv4 address from `ipconfig`, in root `.env` or the terminal environment:
+
+```powershell
+$env:LIVEKIT_HOST_IP = "<your-host-IPv4-address>"
+docker compose up -d --force-recreate
+```
+
+Use a concrete address assigned to your host, not `0.0.0.0` or the container IP.
+Update it after network/DHCP changes. Allow media ports through your local firewall
+if needed. App/signalling still use localhost, so this remains a Docker-host setup,
+not phone/LAN app access or public hosting. Microphone capture requires a browser
+secure context; localhost is supported. Native `npm run backend` retains loopback
+advertisement and ignores `LIVEKIT_HOST_IP`.
+
+The permanent configuration replaces `.local/docker-test/livekit.mjs` and
+`.local/docker-test/compose.yml`; use the root Compose file without the temporary
+override or bind mount. No `.env` or secret provider keys are required to start
+the notebook. Voice requires `LIVEKIT_ENABLED=true` and valid provider credentials;
+missing credentials leave the notebook running with assistance unavailable. The
+bundled LiveKit development credentials are local defaults, not provider keys.
 
 After editing keys, recreate with `docker compose up -d --force-recreate`.
 Stop with `docker compose down`. IndexedDB records remain in your browser and are
@@ -322,9 +344,12 @@ online send is never silently parsed locally. Unsent text remains available for 
 
 See [conversation boundaries and verification limits](docs/CONVERSATION.md).
 
-Local Docker Desktop voice uses LiveKit TCP media on port 7881 by default to
-avoid unreliable host-to-container UDP paths. Set `LIVEKIT_FORCE_TCP=false`
-to restore UDP candidates. This affects transport only, not model selection.
+Local Docker Desktop voice offers UDP media on port 7882 with TCP fallback on
+7881. Set `LIVEKIT_HOST_IP` to your host's active IPv4 address when Docker Desktop
+needs a routable host candidate. `LIVEKIT_FORCE_TCP=true` restricts media to TCP.
+These settings affect transport only, not model selection. The permanent networking
+integration was implemented without rebuilding Docker or running runtime tests;
+the successful voice result reported by the user used the temporary override.
 
 
 ## Conversational reliability follow-up (implementation, not end-to-end verification)
