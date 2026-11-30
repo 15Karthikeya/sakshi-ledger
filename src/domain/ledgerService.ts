@@ -11,6 +11,8 @@ import type { BalanceSummary, Employer, Transaction } from "./types";
 export interface CommitInput {
   commandId: string;
   employerId: string;
+  /** Proposed employer; persisted atomically with the authorized entry. */
+  newEmployer?: Employer;
   date: string;
   earnedDate?: string;
   receivedDate?: string;
@@ -91,7 +93,20 @@ export class LedgerService {
       input.date > this.today()
     )
       throw new Error("Invalid command or date");
-    if (!(await this.employers()).some((e) => e.id === input.employerId))
+    const employers = await this.employers();
+    let newEmployer = input.newEmployer;
+    if (newEmployer) {
+      const name = newEmployer.name.trim();
+      if (!name || name.length > 100 || newEmployer.id !== input.employerId)
+        throw new Error("Invalid proposed employer");
+      const matches = employers.filter(e => [e.name, ...e.aliases].some(alias => alias.toLocaleLowerCase() === name.toLocaleLowerCase()));
+      if (matches.length > 1) throw new Error("Choose the employer before saving");
+      if (matches.length === 1) {
+        input = { ...input, employerId: matches[0].id };
+        newEmployer = undefined;
+      } else newEmployer = { id: newEmployer.id, name, aliases: [] };
+    }
+    if (!newEmployer && !employers.some((e) => e.id === input.employerId))
       throw new Error("Employer not found");
     for (const date of [input.earnedDate, input.receivedDate])
       if (date !== undefined && (!validDate(date) || date > this.today()))
@@ -154,7 +169,7 @@ export class LedgerService {
 
     summarize([...all, ...txs]); // reject aggregate overflow before persisting any rows
 
-    const r = await this.repo.addTransactions(txs);
+    const r = await this.repo.addTransactions(txs, newEmployer);
     if (r === "DUPLICATE") {
       const again = (await this.repo.listTransactions()).filter(
         (t) => t.commandId === input.commandId,

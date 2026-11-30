@@ -38,7 +38,6 @@ async function command(page: Page, text: string) {
 }
 async function addWork(page: Page) {
   await command(page, "Sharma ji five hundred fifty ka kaam kiya");
-  await command(page, "yes"); // add employer
   await expect(page.getByRole("button", { name: "Yes, save" })).toBeVisible();
   await page.getByRole("button", { name: "Yes, save" }).click();
   await expect(page.locator(".balance-display")).toHaveText("₹550");

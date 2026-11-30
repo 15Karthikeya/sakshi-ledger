@@ -107,7 +107,7 @@ export class NotebookState {
     if (d?.status !== "saved" || !this.financialComplete(receipt)) return;
     const saved = (await this.ledger.transactions()).filter(row => row.commandId === d.id);
     if (!saved.length) return;
-    return { say: messages(this.lang()).saved(""), phase: "COMPLETED", expectsAnswer: false,
+    return { say: this.savedMessage(d), phase: "COMPLETED", expectsAnswer: false,
       turnId: id, saved, alreadySaved: true };
   }
   recoveryContext(id: string) {
@@ -172,7 +172,12 @@ export class NotebookState {
     const receipt = this.receipts.get(turnId);
     if (!receipt || this.turn?.id !== turnId) throw new NotebookError("Obsolete response");
     receipt.responseId = responseId;
-    this.setStatus(turnId, "processing", true);
+    // A delayed native checkpoint cannot put a presented review or committed
+    // operation back into Thinking.
+    if (this.financialComplete(receipt)) this.setStatus(turnId, "completed", false);
+    else if (this.validReview()?.turn === turnId && this.review?.status === "awaiting_authorization")
+      this.setStatus(turnId, "awaiting_authorization", false);
+    else this.setStatus(turnId, "processing", true);
   }
   completed(turnId: string, responseId: string, status: "completed" | "interrupted" | "failed", items: MemoryMessage[]) {
     const receipt = this.receipts.get(turnId);
@@ -217,6 +222,13 @@ export class NotebookState {
   spokenReview(turnId: string, responseId: string, id: string, revision: number) {
     const receipt = this.receipts.get(turnId);
     if (this.turn?.id === turnId && receipt?.responseId === responseId) this.presentReview(id, revision);
+  }
+  interruptedReview(turnId: string, responseId: string, id: string, revision: number) {
+    const r = this.validReview();
+    if (this.turn?.id !== turnId || this.receipts.get(turnId)?.responseId !== responseId ||
+        !r || r.turn !== turnId || r.id !== id || r.revision !== revision) return;
+    this.supersedeReview();
+    this.setStatus(turnId, "interrupted", false);
   }
   actions() {
     const d = this.focus === "draft" && this.active ? this.drafts.get(this.active) : undefined;
@@ -267,6 +279,14 @@ export class NotebookState {
       rows.push(row);
     }
     return { messages: rows, nextOffset: offset + rows.length < this.memory.length ? offset + rows.length : undefined };
+  }
+  recentHistory(excludeTurnId?: string) {
+    const messages: MemoryMessage[] = [];
+    for (const item of this.memory.filter(row => row.turnId !== excludeTurnId).slice(-6).reverse()) {
+      if (new TextEncoder().encode(JSON.stringify([item, ...messages])).length > 2500) break;
+      messages.unshift(item);
+    }
+    return messages;
   }
   beginTurn(id: string, text: string, createdAt?: number, resume = false) {
     const receipt = this.submit(id, text);
@@ -332,6 +352,7 @@ export class NotebookState {
       if (committed.some(t => t.commandId === draft.id)) {
         if (draft.status !== "saved") reconciled = true;
         draft.status = "saved";
+        draft.employerId = committed.find(t => t.commandId === draft.id)?.employerId ?? draft.employerId;
         for (const receipt of this.receipts.values()) if (receipt.draftId === draft.id && this.financialComplete(receipt)) {
           receipt.committing = false; receipt.status = "completed"; receipt.resumable = false;
         }
@@ -587,7 +608,8 @@ export class NotebookState {
       this.changed();
       // Beyond this point writes are intentionally not cancellable. The result
       // must be reconciled by stable command ID, never claimed to be rolled back.
-      d.employerId = employerId ?? (await this.ledger.addEmployer(d.employerName!)).id;
+      const newEmployer = employerId ? undefined : { id: `employer:${d.id}`, name: d.employerName!, aliases: [] };
+      const targetEmployerId = employerId ?? newEmployer!.id;
       let saved: Transaction[] = [];
       let alreadySaved = false;
       if (d.reversal) {
@@ -595,19 +617,20 @@ export class NotebookState {
         alreadySaved = result.alreadySaved;
         saved = (await this.ledger.transactions()).filter(t => t.commandId === d.id);
       } else {
-        const result = await this.ledger.commit({ commandId: d.id, employerId: d.employerId,
+        const result = await this.ledger.commit({ commandId: d.id, employerId: targetEmployerId, newEmployer,
           date: d.date, earnedDate: d.earnedDate, receivedDate: d.receivedDate, earnedPaise: d.earnedPaise, paidPaise: d.paidPaise, work: d.work,
           reverseIds: d.recordId ? [d.recordId] : undefined });
         saved = result.saved; alreadySaved = result.alreadySaved;
+        d.employerId = saved.find(row => row.type !== "REVERSAL")?.employerId ?? d.employerId;
       }
       d.status = "saved"; review.status = "saved"; this.review = undefined;
       if (receipt) { receipt.committing = false; receipt.status = this.financialComplete(receipt) ? "completed" : "processing"; receipt.resumable = !this.financialComplete(receipt); }
       this.referenceEmployerId = d.employerId;
       if (this.turn?.id !== origin) {
         this.changed();
-        return { say: messages(this.lang()).saved(""), phase: "COMPLETED", expectsAnswer: false, turnId: origin, saved, alreadySaved };
+        return { say: this.savedMessage(d), phase: "COMPLETED", expectsAnswer: false, turnId: origin, saved, alreadySaved };
       }
-      return this.answer(messages(this.lang()).saved(""), { phase: "COMPLETED", saved, alreadySaved, draft: this.view() });
+      return this.answer(this.savedMessage(d), { phase: "COMPLETED", saved, alreadySaved, draft: this.view() });
     }); } catch (error) {
       if (receipt?.committing) {
         d.status = "uncertain"; review.status = "uncertain";
@@ -616,6 +639,14 @@ export class NotebookState {
       }
       this.changed(); throw error;
     }
+  }
+  private savedMessage(d: Draft) {
+    const t = ui(this.lang());
+    const facts = d.reversal ? [t("Reversal")] : [
+      ...(d.earnedPaise !== undefined ? [`${t("Earned")} ${formatINR(d.earnedPaise)}`] : []),
+      ...(d.paidPaise !== undefined ? [`${t("Received")} ${formatINR(d.paidPaise)}`] : []),
+    ];
+    return messages(this.lang()).saved(`${d.employerName ?? ""}. ${facts.join(". ")}`);
   }
   async reviewFromUI(id: string, revision: number): Promise<Reply> {
     if (!this.turn) throw new NotebookError("No active conversation");

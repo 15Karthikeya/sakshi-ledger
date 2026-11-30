@@ -26,6 +26,7 @@ export class NotebookGateway {
   private turn?: string;
   private generation = 0;
   private local = false;
+  private modelRetryAt = 0;
   private localReplies = new Map<string, { text: string; result: Promise<LocalReply> }>();
   private cancellation = new AbortController();
   private calls = new Map<
@@ -38,7 +39,12 @@ export class NotebookGateway {
     private replied: (reply: Reply, local?: boolean) => Promise<void>,
     private heard: (id: string, text: string) => void,
     private rateLimited: () => void = () => {},
+    private modeChanged: (local: boolean) => void = () => {},
   ) {}
+  private setLocal(local: boolean) {
+    this.local = local;
+    this.modeChanged(local);
+  }
   usesLocalParser() { return this.local; }
   invalidate() {
     this.generation++;
@@ -71,7 +77,7 @@ export class NotebookGateway {
       response_completed: ["action", "turnId", "responseId", "status", "items", "reviewPresentation"],
       invalidate: ["action"],
       turn: ["action", "turnId", "text", "createdAt", "resume", "heardReviewId"],
-      model_limited: ["action", "turnId"],
+      model_limited: ["action", "turnId", "retryAt"],
       command: ["action", "turnId", "callId", "command"],
       failure: ["action", "turnId", "reason", "retryAt"],
     };
@@ -118,6 +124,8 @@ export class NotebookGateway {
         this.controller.online.completed(v.turnId, v.responseId, status, items);
         if (status === "completed" && presentation?.played)
           this.controller.online.spokenReview(v.turnId, v.responseId, presentation.id, presentation.revision);
+        else if (status === "interrupted" && presentation)
+          this.controller.online.interruptedReview(v.turnId, v.responseId, presentation.id, presentation.revision);
       }
       return { accepted: true };
     }
@@ -180,6 +188,9 @@ export class NotebookGateway {
       throw new Error("Invalid turn");
     if (v.action === "model_limited") {
       if (v.turnId !== this.turn) return { generate: false };
+      if (v.retryAt !== undefined && (typeof v.retryAt !== "number" || !Number.isFinite(v.retryAt) || v.retryAt < 0))
+        throw new Error("Invalid model cooldown");
+      this.modelRetryAt = Math.max(this.modelRetryAt, typeof v.retryAt === "number" ? v.retryAt : Date.now() + 60000);
       if (this.local) return { generate: false, handled: true };
       const turn = this.turns.get(v.turnId);
       if (!turn) return { generate: false };
@@ -199,7 +210,7 @@ export class NotebookGateway {
             reviewId: review.id, decision: "approve", evidence: turn.text,
           }, v.turnId);
           if (this.closed || generation !== this.generation) return { generate: false };
-          this.local = state.tasks.length === 1 && !this.controller.hasDraft();
+          this.setLocal(state.tasks.length === 1 && !this.controller.hasDraft());
           if (this.local) this.cancellation = new AbortController();
           await this.replied(reply, this.local);
           return { generate: false, handled: true, localSay: reply.say };
@@ -215,7 +226,7 @@ export class NotebookGateway {
       }
       this.controller.online.invalidate();
       this.cancellation = new AbortController();
-      this.local = true;
+      this.setLocal(true);
       return this.localTurn(v.turnId, turn.text);
     }
     if (v.action === "turn") {
@@ -227,6 +238,15 @@ export class NotebookGateway {
           (typeof heardReviewId !== "string" || !/^[\w-]{1,100}$/.test(heardReviewId)))
         throw new Error("Invalid review playback");
       const previous = this.turns.get(v.turnId);
+      let returningToModel = false;
+      // Return to the shared native model only at a NEW input boundary after
+      // cooldown, when no local financial review/intention can be lost.
+      if (this.local && !previous && !this.localReplies.has(v.turnId) &&
+          !this.controller.hasDraft() && Date.now() >= this.modelRetryAt) {
+        this.setLocal(false);
+        returningToModel = true;
+        this.cancellation = new AbortController();
+      }
       if (this.local) {
         if (previous && previous.text !== v.text) throw new Error("Conflicting turn");
         return this.localTurn(v.turnId, v.text, heardReviewId);
@@ -250,7 +270,8 @@ export class NotebookGateway {
       const result = (async () => {
         const { employers, ...facts } = modelContext(await this.controller.online.context());
         if (this.closed || generation !== this.generation) return { consumed: false, generate: false };
-        const context = { ...facts, recovery: v.resume ? this.controller.online.recoveryContext(v.turnId as string) : undefined,
+        const context = { ...facts, recentLocalConversation: returningToModel ? this.controller.online.recentHistory(v.turnId as string) : undefined,
+          recovery: v.resume ? this.controller.online.recoveryContext(v.turnId as string) : undefined,
           employers: employers.slice(0, 8), employerCount: employers.length, nextOffset: employers.length > 8 ? 8 : undefined };
         const snapshot = this.controller.online.currentReply();
         if (snapshot && !this.closed && generation === this.generation)
@@ -306,7 +327,8 @@ export class NotebookGateway {
       // These are verified tool outcomes, never model-claimed success. Multiple
       // intentions/history inspections still need the native model's next step.
       const readOnlyAnswer = command.operation === "query_balance" || command.operation === "generate_statement";
-      const terminal = command.finalResponse === true && (readOnlyAnswer || (!reply.expectsAnswer && !pending.length)) && !!reply.say &&
+      const verifiedSave = (!!reply.saved?.length || !!reply.alreadySaved) && !reply.expectsAnswer && !pending.length;
+      const terminal = (verifiedSave || command.finalResponse === true) && (readOnlyAnswer || (!reply.expectsAnswer && !pending.length)) && !!reply.say &&
         ((!!reply.saved?.length || !!reply.alreadySaved) || command.operation === "cancel_entry" ||
          command.operation === "query_balance" || command.operation === "generate_statement");
       return { reply: voiceReply(reply), delivery: terminal ? "terminal" : "continue" };
@@ -323,8 +345,11 @@ export class NotebookGateway {
     }
     const result = (async (): Promise<LocalReply> => {
       this.heard(id, text);
+      this.controller.online.submit(id, text);
+      this.controller.online.remember({ id, role: "user", text, turnId: id });
       const reply = await this.controller.handle(text, this.cancellation.signal, { heardReviewId });
       this.controller.online.finishLocally(id);
+      if (reply.say) this.controller.online.remember({ id: `local:${id}`, role: "assistant", text: reply.say, turnId: id });
       if (!this.closed) await this.replied({ ...reply, turnId: id }, true);
       if (this.closed) return { generate: false };
       return { generate: false, handled: true, localSay: reply.say, localReviewId: reply.localReviewId };

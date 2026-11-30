@@ -81,7 +81,7 @@ export default function Speak(p: Props) {
   const notebook = session.controller.online;
   const notebookOwner = useRef(notebook);
   notebookOwner.current = notebook;
-  useSyncExternalStore(notebook.subscribe, notebook.snapshot);
+  const notebookRevision = useSyncExternalStore(notebook.subscribe, notebook.snapshot);
   const [onlineUsed, setOnlineUsed] = useState(false);
   // Manual disclosure belongs to the user across subsequent voice/text turns.
   const manuallyClosed = useRef(false);
@@ -156,7 +156,7 @@ export default function Speak(p: Props) {
       if (document.visibilityState === "visible" && facts.length && facts.every(fact => seen.has(fact))) notebook.presentReview(reply.review!.id, reply.review!.revision);
     }, { root: chatRef.current, threshold: 1 });
     facts.forEach(fact => observer.observe(fact)); return () => observer.disconnect();
-  }, [p.active, p.settings, expanded, reply?.review?.id, reply?.review?.status, notebook]);
+  }, [p.active, p.settings, expanded, reply?.review?.id, reply?.review?.status, notebook, notebookRevision]);
   useEffect(() => {
     const expiresAt = reply?.review?.expiresAt;
     if (!expiresAt || !["prepared", "awaiting_authorization"].includes(reply?.review?.status ?? "")) return;
@@ -179,6 +179,9 @@ export default function Speak(p: Props) {
     if (localVoice && localDraft) setOfflineMode(true);
     setReply(localDraft ?? session.controller.online.currentReply() ?? null);
     setMicEnabled(false);
+    setBusy(false);
+    setSpeaking(false);
+    setEngineState("idle");
   }
 
   function stopSpeech() {
@@ -327,7 +330,7 @@ export default function Speak(p: Props) {
           if (!p.textReady) throw new Error("Model unavailable");
           await startLive(true);
         } else if (liveStart.current) await liveStart.current;
-        if (resumeId && (!recoveryAllowed.current || notebook.turns().at(-1)?.id !== resumeId || notebookOwner.current !== notebook)) return false;
+        if (!recoveryAllowed.current || notebook.turns().at(-1)?.id !== pending.id || notebookOwner.current !== notebook) return false;
         const voice = liveSession.current;
         if (!voice) throw new Error("Conversation unavailable");
         stopSpeech();
@@ -645,6 +648,10 @@ export default function Speak(p: Props) {
           await p.refresh();
           if (request.signal.aborted || (!local && result.turnId && notebook.turns().at(-1)?.id !== result.turnId)) return;
           setReply(result);
+          if (!local && !linkedNotebook.usesLocalParser()) {
+            setLocalVoice(false);
+            setError("");
+          }
           if (local) {
             setLocalVoice(true);
             if (result.turnId) localTurns.current.add(result.turnId);
@@ -665,6 +672,11 @@ export default function Speak(p: Props) {
         },
         (id, text) => append(id, "user", text),
         () => { if (!request.signal.aborted) setError(t("Voice model rate limit")); },
+        (local) => {
+          if (request.signal.aborted) return;
+          setLocalVoice(local);
+          if (!local) setError("");
+        },
       );
       gateway.current = linkedNotebook;
       const voice = new VoiceSession({
@@ -828,7 +840,7 @@ export default function Speak(p: Props) {
             saved: "Saved",
           };
 
-  const status =
+  const captureStatus =
     stage === "permission"
       ? t("Permission waiting")
       : stage === "transcribing"
@@ -846,13 +858,14 @@ export default function Speak(p: Props) {
                 : labels.tap;
   const captureActive = stage !== "idle";
   const handleVoiceAction = () => {
+    openNewTurn();
+    if (engineState === "reconnecting") { stopLive(); return; }
     if (liveRequest.current && !liveReady) { stopLive(); return; }
     if (liveSession.current?.microphoneEnabled) {
       void liveSession.current.setMicrophone(false).catch(() => setError(t("Mic error")));
       return;
     }
     if (stage === "transcribing" || stage === "permission") { cancelCapture(); return; }
-    if (!captureActive) manuallyClosed.current = false;
     if (liveSession.current?.supportsMicrophone || (!offlineMode && !localVoice && p.speechReady)) {
       const approved = preferences.get("micConsent.livekit.v1") === "on";
       if (approved) void startLive(false).catch(() => setError(t("Live voice failed")));
@@ -885,7 +898,8 @@ export default function Speak(p: Props) {
     setSending(true);
     // Explicit UI authorization has the same revision/ledger checks as spoken approval.
     try {
-      void liveSession.current?.interrupt().catch(() => undefined);
+      const receiptVoice = liveSession.current;
+      const interrupted = receiptVoice?.interrupt().catch(() => undefined);
       // Invalidation of in-flight tools must not mint a new review. Saving uses
       // the actual offered review captured before this button was pressed.
       const result = save ? await session.controller.online.confirmFromUI(draft.id, draft.version)
@@ -898,6 +912,13 @@ export default function Speak(p: Props) {
           turnId: result.turnId, order: order === undefined ? undefined : order * 2 + 1 };
         p.setMessages(rows => [...rows.filter(row => row.id !== message.id), message]
           .sort((a, b) => (a.order ?? -1) - (b.order ?? -1)).slice(-60));
+      }
+      if (result.say && kit.canReadback() && liveSession.current?.supportsAudioOutput) {
+        void Promise.resolve(interrupted).then(() => {
+          if (notebookOwner.current === notebook && activeScreen.current && !document.hidden &&
+              liveSession.current === receiptVoice && !notebook.actions().pending &&
+              notebook.turns().at(-1)?.id === result.turnId) void speak(result.say);
+        });
       }
     } catch { if (notebookOwner.current === notebook) { setError(t("Review again")); await p.refresh(); } }
     finally { if (notebookOwner.current === notebook) { financialAction.current = false; setSending(false); } }
@@ -934,11 +955,17 @@ export default function Speak(p: Props) {
   };
   const lastRequest = notebook.turns().at(-1);
   const unavailable = lastRequest?.failure === "permanent" || (!!lastRequest?.retryAt && (lastRequest.recoveryAttempts ?? 0) >= 2);
-  const displayState = automatic ? "waiting" : reconnectAt ? "reconnecting" : error || unavailable ? "error" : live && engineState === "reconnecting" ? "reconnecting"
-    : live && engineState === "interrupted" ? "interrupted" : speaking ? "speaking" : busy ? "thinking"
-    : live && !liveReady ? "connecting" : captureActive || micEnabled ? "listening" : "ready";
+  const awaitingReview = d?.status === "review" && !!reply?.review &&
+    ["prepared", "awaiting_authorization"].includes(reply.review.status) && !reply.review.canRespond;
+  const displayState = reconnectAt || (live && engineState === "reconnecting") ? "reconnecting"
+    : live && !liveReady ? "connecting" : automatic ? "waiting" : error || unavailable ? "error"
+    : d?.status === "saving" ? "saving" : speaking ? "speaking" : awaitingReview ? "awaiting"
+    : live && engineState === "interrupted" ? "interrupted" : busy ? "thinking"
+    : captureActive || micEnabled ? "listening" : lastRequest?.status === "completed" && !!reply?.saved?.length ? "saved" : "ready";
   const stateLabel = { waiting: "Waiting", error: "Voice unavailable", reconnecting: "Reconnecting", interrupted: "Interrupted",
-    speaking: "Speaking", thinking: "Thinking", connecting: "Connecting", listening: "Listening", ready: "Ready" } as const;
+    speaking: "Speaking", thinking: "Thinking", connecting: "Connecting", listening: "Listening", ready: "Ready",
+    awaiting: "Awaiting authorization", saving: "Saving entry", saved: "Saved" } as const;
+  const status = ["connecting", "reconnecting", "error"].includes(displayState) ? t(stateLabel[displayState]) : captureStatus;
   return (
     <section
       className={p.settings ? "preferences-screen" : "conversation-screen"}
@@ -998,7 +1025,7 @@ export default function Speak(p: Props) {
               <button
                 type="button"
                 className={`voice-orbit ${captureActive || speaking || micEnabled ? "is-active" : ""}`}
-                aria-label={micEnabled ? t("Mute microphone") : status}
+                aria-label={micEnabled && displayState !== "reconnecting" ? t("Mute microphone") : status}
                 aria-describedby="voice-state"
                 aria-pressed={captureActive || micEnabled}
                 disabled={busy && !speaking && !live && !captureActive}
@@ -1009,7 +1036,7 @@ export default function Speak(p: Props) {
                 ) : (
                   <Mic aria-hidden="true" size={21} />
                 )}
-                <span>{micEnabled ? t("Mute microphone") : status}</span>
+                <span>{micEnabled && displayState !== "reconnecting" ? t("Mute microphone") : status}</span>
               </button>
               <button
                 className="voice-expand"
@@ -1064,7 +1091,7 @@ export default function Speak(p: Props) {
                   <p>{message.text}</p>
                 </div>
               ))}
-              {busy && (
+              {displayState === "thinking" && (
                 <div className="chat-line assistant">
                   <span className="chat-author">Sakshi</span>
                   <p className="thinking-dots" aria-label={t("Waiting")}>
@@ -1088,7 +1115,7 @@ export default function Speak(p: Props) {
                 <div ref={reviewCard} data-message-id={`draft:${d.id ?? "offline"}`} className="review-card">
                   <div className="review-heading">
                     <strong>{t(d.status === "saved" ? "Saved" : d.operation === "reversal" ? "Reversal" : d.operation === "correction" ? "Correction" : "Review entry")}</strong>
-                    <StatusBadge tone={d.status === "saved" ? "received" : "pending"}>{t(d.status === "saved" ? "Saved" : d.status === "saving" ? "Saving entry" : d.status === "uncertain" ? "Outcome uncertain" : draftActions.pending ? "Thinking" : draftActions.canSave ? "Awaiting authorization" : reply?.missing?.length ? "Incomplete entry" : "Review required")}</StatusBadge>
+                    <StatusBadge tone={d.status === "saved" ? "received" : "pending"}>{t(d.status === "saved" ? "Saved" : d.status === "saving" ? "Saving entry" : d.status === "uncertain" ? "Outcome uncertain" : awaitingReview ? "Awaiting authorization" : draftActions.pending ? "Thinking" : draftActions.canSave ? "Awaiting authorization" : reply?.missing?.length ? "Incomplete entry" : "Review required")}</StatusBadge>
                   </div>
                   <h2 data-review-fact="employer" className="text-xl font-bold">
                     {d.employerName ?? t("Employer")}
@@ -1172,12 +1199,10 @@ export default function Speak(p: Props) {
               </button>
             )}
             {(live || localVoice || (cloudUnderstanding && (offlineMode || !p.textReady || !!error))) && <div className="conversation-controls">
-              {live && <span className="live-status" role="status">{t(engineState === "reconnecting" ? "Reconnecting" : !micEnabled && liveSession.current?.supportsMicrophone ? "Mic paused" : localVoice ? "Local voice mode" : engineState === "interrupted" ? "Interrupted" : "Conversation connected")}</span>}
+              {live && <span className="live-status" role="status">{t(displayState === "connecting" || displayState === "reconnecting" || displayState === "error" ? stateLabel[displayState] : !micEnabled && liveSession.current?.supportsMicrophone ? "Mic paused" : localVoice ? "Local voice mode" : engineState === "interrupted" ? "Interrupted" : "Conversation connected")}</span>}
               {live && speaking && <button type="button" className="text-link" onClick={() => { void liveSession.current?.interrupt().catch(() => setError(t("Live voice failed"))); }}>{t("Stop reply")}</button>}
               {live && liveReady && <button type="button" className="text-link" onClick={() => stopLive()}>{t("End voice conversation")}</button>}
-              {localVoice && p.textReady && !session.controller.hasDraft() &&
-                <button type="button" className="text-link" onClick={() => { stopLive(); setError(""); }}>{t("Use model assistance")}</button>}
-              {cloudUnderstanding && (offlineMode || (!live && (!p.textReady || !!error))) && <button type="button" className="text-link" onClick={() => { stopLive(); setOfflineMode(!offlineMode); setReply(offlineMode ? session.controller.online.currentReply() ?? null : session.controller.reviewCurrent()); setError(""); }}>{t(offlineMode ? "Use model assistance" : "Use offline compatibility")}</button>}
+              {cloudUnderstanding && !automatic && !reconnectAt && (offlineMode || (!live && (!p.textReady || !!error))) && <button type="button" className="text-link" onClick={() => { stopLive(); setOfflineMode(!offlineMode); setReply(offlineMode ? session.controller.online.currentReply() ?? null : session.controller.reviewCurrent()); setError(""); }}>{t(offlineMode ? "Use model assistance" : "Use offline compatibility")}</button>}
             </div>}
             {p.messages.length > 0 && <button type="button" className="text-link" disabled={busy || sending}
               onClick={clearChat}>{t("Clear chat")}</button>}

@@ -9,7 +9,7 @@ from app.services.notebook import install_response_receipts, install_notebook_rp
 
 def bridge_state(**fields):
     defaults = dict(terminal_offer=None, audio_failures=set(), audio_retry_delays={}, audio_retried_turns=set(),
-                    unavailable_turns=set(), review_segments=set(), review_offer=None)
+                    unavailable_turns=set(), review_segments=set(), review_offer=None, latest_responses={})
     defaults.update(fields)
     return SimpleNamespace(**defaults)
 
@@ -75,6 +75,32 @@ def test_readback_cannot_become_a_conversation_response_and_cleanup_cancels_wait
         tasks = list(bridge.response_tasks)
         await cleanups[0]()
         assert all(task.cancelled() for task in tasks)
+    asyncio.run(check())
+
+
+def test_controlled_review_retires_the_generating_handle_checkpoint():
+    async def check():
+        events, cleanups = {}, []
+        session = SimpleNamespace(on=lambda name: lambda fn: events.update({name: fn}),
+                                  output=SimpleNamespace(transcription=None, audio=None, audio_enabled=False))
+        bridge = bridge_state(pending_response="turn", response_tasks=set(), call=AsyncMock(),
+                              controlled_review=None, output_version=0)
+        install_response_receipts(SimpleNamespace(add_shutdown_callback=cleanups.append), session, bridge)
+        generation = Handle("generation", "obsolete continuation")
+        events["speech_created"](SimpleNamespace(source="generate_reply", speech_handle=generation))
+        await asyncio.sleep(0)
+        bridge.controlled_review = ("call", "turn", {"id": "review", "revision": 1}, "Exact review")
+        controlled = Handle("controlled", "Exact review")
+        events["speech_created"](SimpleNamespace(source="say", speech_handle=controlled))
+        await asyncio.sleep(0)
+        controlled.done.set_result(None)
+        generation.done.set_result(None)
+        await asyncio.gather(*bridge.response_tasks)
+        completed = [call.kwargs for call in bridge.call.call_args_list if call.args[0] == "response_completed"]
+        assert len(completed) == 1
+        assert completed[0]["responseId"] == "controlled"
+        assert completed[0]["reviewPresentation"]["id"] == "review"
+        await cleanups[0]()
     asyncio.run(check())
 
 

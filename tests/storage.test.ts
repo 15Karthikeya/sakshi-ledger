@@ -29,4 +29,14 @@ describe("IndexedDB atomicity", () => {
     expect(await repo.listTransactions()).toEqual([]);
     expect(await repo.listEmployers()).toEqual([]);
   });
+  it("rolls back the proposed employer when a financial batch fails", async () => {
+    const repo = new IndexedDbRepository(`atomic-employer-${crypto.randomUUID()}`);
+    const tx: Transaction = { id: "existing", employerId: "old", type: "WORK_LOGGED",
+      amountPaise: 100, effectiveDate: "2026-11-28", createdAt: "2026-11-28T10:00:00Z", commandId: "original" };
+    await repo.addTransactions([tx]);
+    expect(await repo.addTransactions([{ ...tx, id: "new", employerId: "proposed" }, tx],
+      { id: "proposed", name: "Rahul", aliases: [] })).toBe("DUPLICATE");
+    expect(await repo.listEmployers()).toEqual([]);
+    expect((await repo.listTransactions()).map(row => row.id)).toEqual(["existing"]);
+  });
 });

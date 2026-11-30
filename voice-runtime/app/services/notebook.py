@@ -40,6 +40,7 @@ class NotebookBridge:
         self.controlled_review = None
         self.output_version = 0
         self.review_segments = set()
+        self.latest_responses = {}
         self.unavailable_turns = set()
 
     async def call(self, action, **fields):
@@ -149,7 +150,7 @@ async def prepare_turn(bridge, session, text, turn_id=None, created_at=None, res
 
 def say_local_reply(bridge, session, result):
     if text := result.get("localSay"):
-        bridge.local_playout = session.say(text, allow_interruptions=False)
+        bridge.local_playout = session.say(text, allow_interruptions=True)
         bridge.local_playout_version = bridge.output_version if session.output.audio_enabled else None
         bridge.local_review_id = result.get("localReviewId")
         bridge.local_playbacks = []
@@ -262,11 +263,21 @@ def install_response_receipts(ctx, session, bridge):
             sink = sink.next_in_chain
         if not turn_id:
             return
+        # Native say supersedes the generation that produced its tool result.
+        # Retire delayed checkpoints from that generation before they can replace
+        # the authoritative review/receipt response identity on the device.
+        bridge.latest_responses[turn_id] = handle.id
+        if len(bridge.latest_responses) > 128:
+            bridge.latest_responses.pop(next(iter(bridge.latest_responses)))
 
         async def checkpoint():
             try:
+                if bridge.latest_responses.get(turn_id) != handle.id:
+                    return
                 await bridge.call("response_started", turnId=turn_id, responseId=handle.id)
                 await handle
+                if bridge.latest_responses.get(turn_id) != handle.id:
+                    return
                 items = []
                 for item in handle.chat_items:
                     if item.type != "message" or item.role != "assistant" or not item.text_content:
@@ -304,7 +315,7 @@ def install_response_receipts(ctx, session, bridge):
                     delay = bridge.audio_retry_delays.pop(handle.id, 1.5)
                     async def recover_audio():
                         await asyncio.sleep(delay)
-                        if bridge.closed or bridge.turn_id != turn_id or session.user_state == "speaking" or not session.output.audio_enabled:
+                        if bridge.closed or bridge.turn_id != turn_id or bridge.output_version != output_version or session.user_state == "speaking" or not session.output.audio_enabled:
                             return
                         if controlled:
                             bridge.controlled_review = controlled

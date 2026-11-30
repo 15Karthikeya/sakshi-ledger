@@ -117,12 +117,14 @@ class SakshiAgent(MainAgent):
                     if self.bridge.closed or self.bridge.turn_id != turn:
                         return
                     try:
-                        result = await self.bridge.call("model_limited", turnId=turn)
+                        result = await self.bridge.call("model_limited", turnId=turn,
+                                                       retryAt=(retry_at or time.time() + 60) * 1000)
                     except ToolFailure:
                         result = {}
                     if self.bridge.closed or self.bridge.turn_id != turn:
                         return
                     if result.get("handled"):
+                        self.bridge.unavailable_turns.discard(turn)
                         say_local_reply(self.bridge, self.session, result)
                         return
             try:
@@ -153,9 +155,8 @@ class SakshiAgent(MainAgent):
             self.session.say(voice_message("large", getattr(self.bridge, "language", self.voice_config.tts.language)), add_to_chat_ctx=False)
             raise StopResponse()
         async with self.bridge.lock:
-            speech = self.bridge.local_playout
-            if speech is not None and not speech.done():
-                raise StopResponse()
+            # Native VAD interruption owns barge-in. Never discard a new
+            # transcript merely because a local fallback reply was playing.
             try:
                 result = await prepare_turn(
                     self.bridge, self.session, text, new_message.id, new_message.created_at,

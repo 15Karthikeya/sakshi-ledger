@@ -120,6 +120,11 @@ an incorrectly recognized payment is a typed field operation, not a negation reg
 then returns the final localized financial review and a device-generated review ID.
 Creating a newly named employer is included in that final authorization, rather
 than requiring an extra name-confirmation exchange. It is not persisted beforehand.
+The online notebook and limited offline controller both pass the proposed employer
+to the existing ledger commit. IndexedDB writes the employer and all financial
+rows in one transaction across both stores; an aborted write leaves neither behind.
+Cancelling a review does not create an employer. Existing exact names/aliases are
+resolved before insertion. Stable operation IDs remain the recovery identity.
 
 The LLM interprets a natural response with `respond_to_review`. That request is not
 an unrestricted save command. The device requires:
@@ -173,6 +178,79 @@ not a click, clears the matching composer text. Later edits are not cleared by a
 older acknowledgement. Microphone controls represent capture separately from
 connected, ready, thinking, speaking, interrupted, reconnecting and unavailable.
 Text-only connectivity never claims to be listening.
+
+## Final integration round
+
+`origin/main` at `1a2413e` was merged into `fix/native-voice-reliability` without
+conflicts. Its financial/recovery/mobile/receipt changes were already present in
+the common ancestor `7500c4a`; the main-only change was the PR merge itself.
+Docker host advertisement, UDP/TCP bindings and portable launchers are retained.
+
+Source inspection found that the online path created employers before financial
+persistence, and the offline path still separately approved/created employers.
+Those paths now use the atomic commit described above. A completed single-intention
+save is a terminal verified receipt even when the model omits `finalResponse`;
+other pending intentions still require continuation. Explicit Save stays on the
+validated device path and may read back the persisted result without inference.
+
+A visibility callback could attempt presentation while input was pending and
+never observe another intersection afterward. Presentation observation now restarts
+when notebook state changes. Native generation checkpoints superseded by controlled
+review/receipt speech are retired. Late starts cannot reset a presented review to
+processing; interrupted controlled reviews require a fresh review. The UI derives
+awaiting/saving and connection states without replacing the visual design.
+
+Local fallback replies now permit native interruptions; new transcripts are no
+longer discarded while local playback is active. Interrupted/inaudible playback
+still cannot authorize a financial save. A cooldown deadline travels to the device;
+on a new input after that deadline, with no local draft pending, the existing
+native model resumes automatically. No completed intention is replayed. A bounded
+recent-memory snapshot accompanies the handoff; older context remains available
+through existing notebook history tools. Manual collapse and scroll anchoring remain
+independent of conversation memory.
+
+### Remaining typed transport boundary
+
+Typed online input still calls `startLive(true)` and the existing `voice.text` RPC.
+It needs no microphone consent or publication, but it does require a LiveKit
+connection. `/api/voice-session` issues transport credentials; it is not an HTTP
+model-generation endpoint. The Python session calls the browser's capability-scoped
+`sakshi.notebook` RPC for context, tools, authorization and persistence.
+
+Making typing fully transport-independent therefore needs an authenticated duplex
+browser/backend bridge, worker-session routing/cancellation and the same notebook
+capability guarantees around the existing shared Python orchestration. Adding a
+second Node LLM executor or sending financial state through an unprotected endpoint
+would break those boundaries. This round leaves that limitation explicit rather
+than adding a conflicting financial or model path. A LiveKit connection failure
+can still block online typing; the typed input and bounded recovery are retained,
+and limited offline assistance remains available with its existing disclosure.
+
+Validation for this round is TypeScript compilation, Python syntax parsing and Git
+diff review only. Focused regression cases were added/updated but not executed.
+No unit/Playwright suites, provider inference or Docker builds were run; earnings,
+payments, interruption, visibility, rate-limit handoff and Docker audio still need
+the planned end-to-end verification.
+
+Changed files in this round:
+
+- `src/domain/ledger.ts`, `src/domain/ledgerService.ts` and
+  `src/storage/repository.ts`: proposed-employer validation and atomic storage.
+- `src/conversation/controller.ts`: one offline financial review, deferred employer
+  creation and standalone approval checks.
+- `src/conversation/notebookState.ts`: review lifecycle, verified receipt text,
+  reconciliation and bounded recent-memory retrieval.
+- `src/conversation/notebookGateway.ts`: terminal save delivery, controlled-review
+  interruption checks and safe return from temporary local assistance.
+- `src/ui/Speak.tsx`: review visibility retries, connection/status precedence,
+  direct-save readback, stale submission guards and manual collapse.
+- `voice-runtime/app/main.py` and `voice-runtime/app/services/notebook.py`:
+  cooldown propagation, barge-in and native response checkpoint ownership.
+- `tests/conversation.test.ts`, `tests/storage.test.ts`,
+  `tests/voice-recovery.test.ts`, `tests/browser/app.spec.ts`,
+  `voice-runtime/tests/test_response_receipts.py` and
+  `voice-runtime/tests/test_sakshi.py`: regression cases/expectations for later use.
+- `README.md` and this document: integration status, validation and limitations.
 
 ## Verification and remaining limits
 

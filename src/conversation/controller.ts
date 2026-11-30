@@ -43,6 +43,7 @@ export type Phase =
 interface Draft {
   commandId: string;
   employer?: Employer;
+  newEmployer?: boolean;
   earnedPaise?: number;
   paidPaise?: number;
   neutralPaise?: number;
@@ -288,6 +289,8 @@ export class ConversationController {
       signal?.throwIfAborted();
       const confirming = parsed.intent === "CONFIRM" ||
         (this.pending?.type === "ADD_EMPLOYER" && parsed.yes && !parsed.no);
+      if (this.draft && confirming && !isStandaloneApproval(text))
+        return this.reviewDraft() ?? this.reply(this.m().unknown());
       if (!confirming) this.confirmationOfferedAt = 0;
       if (localApproval && this.draft && confirming &&
           (!offeredReviewId || !isStandaloneApproval(text) ||
@@ -430,12 +433,14 @@ export class ConversationController {
     const m = this.m();
     if (res.status === "match") {
       this.draft!.employer = res.employer;
+      this.draft!.newEmployer = false;
       return this.advance();
     }
     if (res.status === "unknown") {
-      this.pending = { type: "ADD_EMPLOYER", name: res.name };
-      this.phase = "CLARIFYING";
-      return this.offerLocalReview(m.askAdd(res.name));
+      // A proposed employer is part of the one financial review, not a write.
+      this.draft!.employer = { id: `employer:${this.draft!.commandId}`, name: res.name, aliases: [] };
+      this.draft!.newEmployer = true;
+      return this.advance();
     }
     if (res.status === "ambiguous") {
       this.pending = { type: "PICK_EMPLOYER", candidates: res.candidates };
@@ -511,7 +516,8 @@ export class ConversationController {
     switch (pend.type) {
       case "ADD_EMPLOYER":
         if (p.yes && !p.no) {
-          d.employer = await this.d.ledger.addEmployer(pend.name);
+          d.employer = { id: `employer:${d.commandId}`, name: pend.name, aliases: [] };
+          d.newEmployer = true;
           return this.advance();
         }
         if (p.no) {
@@ -523,6 +529,7 @@ export class ConversationController {
         const e = pickCandidate(raw, pend.candidates);
         if (e) {
           d.employer = e;
+          d.newEmployer = false;
           return this.advance();
         }
         return this.reply(m.askPick(pend.candidates.map(displayName)));
@@ -749,6 +756,14 @@ export class ConversationController {
     if (this.time() - this.confirmationOfferedAt > 120000)
       return this.advance(); // re-read stale drafts before accepting a new yes
     if (!d.employer) return this.advance();
+    if (d.newEmployer) {
+      const matches = (await this.d.ledger.employers()).filter(e => [e.name, ...e.aliases].some(name => name.toLocaleLowerCase() === d.employer!.name.toLocaleLowerCase()));
+      if (matches.length > 1) {
+        this.pending = { type: "PICK_EMPLOYER", candidates: matches };
+        return this.reply(m.askPick(matches.map(displayName)));
+      }
+      if (matches.length === 1) { d.employer = matches[0]; d.newEmployer = false; }
+    }
     const all = await this.d.ledger.transactions();
     const reversed = new Set(
       all.filter((r) => r.type === "REVERSAL").map((r) => r.correctsId),
@@ -775,6 +790,7 @@ export class ConversationController {
     const res = await this.d.ledger.commit({
       commandId: d.commandId,
       employerId: d.employer.id,
+      newEmployer: d.newEmployer ? d.employer : undefined,
       date: d.date,
       earnedPaise: d.earnedPaise,
       paidPaise: d.paidPaise,

@@ -429,3 +429,12 @@ that never reached notebook admission may need spoken repetition. Recovering an
 already known financial intention cannot silently create previously unprepared
 intentions; those require clarification. Browser autoplay restrictions and permanent
 speech-provider failures may leave a valid response visible without audio.
+
+The final integration round merges main's PR history while retaining Docker media
+networking and automatic IPv4 launchers. New employer plus financial entry now use
+one atomic storage transaction in online and limited offline flows. Prepared review
+states, native response checkpoints, local barge-in and cooldown handoff were
+updated. See [integration details and the remaining typed transport boundary](docs/CONVERSATION.md#final-integration-round).
+Typed online input still requires the shared LiveKit session; it has not been
+replaced with a separate model executor. This round ran compilation/syntax checks,
+not Docker builds, provider calls or end-to-end tests.

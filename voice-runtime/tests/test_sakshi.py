@@ -141,7 +141,7 @@ def test_local_turn_schedules_speech_without_model_generation():
         session = SimpleNamespace(say=Mock(return_value=speech), output=SimpleNamespace(audio_enabled=True))
         result = await prepare_turn(bridge, session, "I earned 500 from Sharma", "turn-1")
         assert result["generate"] is False
-        session.say.assert_called_once_with("Review this entry.", allow_interruptions=False)
+        session.say.assert_called_once_with("Review this entry.", allow_interruptions=True)
         assert bridge.local_playout is session.say.return_value
         assert bridge.local_playout_version == 1
         assert heard_local_review(bridge, session) is None

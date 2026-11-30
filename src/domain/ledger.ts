@@ -3,8 +3,8 @@ import type { BalanceSummary, Employer, Transaction } from "./types";
 export interface LedgerRepository {
   withExclusiveWrite?<T>(write: () => Promise<T>): Promise<T>;
   listTransactions(): Promise<Transaction[]>;
-  /** Atomic: all or nothing. Returns "DUPLICATE" if any id already exists (idempotency across tabs). */
-  addTransactions(txs: Transaction[]): Promise<"ADDED" | "DUPLICATE">;
+  /** Atomic across financial rows and an optional new employer. Returns "DUPLICATE" if a transaction id exists. */
+  addTransactions(txs: Transaction[], employer?: Employer): Promise<"ADDED" | "DUPLICATE">;
   listEmployers(): Promise<Employer[]>;
   saveEmployer(e: Employer): Promise<void>;
   updateEmployer(

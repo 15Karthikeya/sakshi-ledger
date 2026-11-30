@@ -18,10 +18,12 @@ export class MemoryRepository implements LedgerRepository {
   async listTransactions() {
     return [...this.txs];
   }
-  async addTransactions(txs: Transaction[]) {
+  async addTransactions(txs: Transaction[], employer?: Employer) {
     if (txs.some((t) => this.txs.some((x) => x.id === t.id)))
       return "DUPLICATE" as const;
+    if (employer && this.emps.some(e => e.id === employer.id)) throw new Error("Employer already exists");
     this.txs.push(...txs);
+    if (employer) this.emps.push(employer);
     return "ADDED" as const;
   }
   async listEmployers() {
@@ -99,11 +101,13 @@ export class IndexedDbRepository implements LedgerRepository {
   listEmployers() {
     return this.all<Employer>("employers");
   }
-  async addTransactions(txs: Transaction[]) {
+  async addTransactions(txs: Transaction[], employer?: Employer) {
     const d = await this.db();
     return new Promise<"ADDED" | "DUPLICATE">((res, rej) => {
-      const t = d.transaction("transactions", "readwrite");
+      const t = d.transaction(employer ? ["transactions", "employers"] : ["transactions"], "readwrite");
       const s = t.objectStore("transactions");
+      // Employer and financial records commit or abort together.
+      if (employer) t.objectStore("employers").add(employer);
       let dup = false;
       for (const x of txs) {
         const rq = s.add(x);

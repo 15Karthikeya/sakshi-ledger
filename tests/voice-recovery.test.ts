@@ -11,6 +11,45 @@ function conversation() {
 }
 
 describe("native recovery and verified financial delivery", () => {
+  it("ends a single verified save without an optional model delivery hint", async () => {
+    const a = conversation();
+    await a.turn("earning", "I earned 8000 from Rahul");
+    const prepared = await a.command("earning", { operation: "prepare_entry", employerName: "Rahul", earned: "8000" });
+    expect(await a.ledger.employers()).toHaveLength(0);
+    a.ctl.online.presentReview(prepared.reply.reviewId);
+    await a.turn("permission", "yes");
+    const saved = await a.command("permission", { operation: "respond_to_review", draftId: prepared.reply.draft.id,
+      revision: prepared.reply.draft.version, reviewId: prepared.reply.reviewId, decision: "approve", evidence: "yes" });
+    expect(saved.delivery).toBe("terminal");
+    expect(await a.ledger.employers()).toHaveLength(1);
+    expect((await a.ledger.transactions())[0]).toMatchObject({ amountPaise: 800000, type: "WORK_LOGGED" });
+  });
+
+  it("keeps a presented review available after a delayed response-start checkpoint", async () => {
+    const a = conversation();
+    await a.turn("earning", "I earned 500 from Rahul");
+    const prepared = await a.command("earning", { operation: "prepare_entry", employerName: "Rahul", earned: "500" });
+    a.ctl.online.presentReview(prepared.reply.reviewId);
+    a.ctl.online.started("earning", "late-native-response");
+    expect(a.ctl.online.turns().at(-1)?.status).toBe("awaiting_authorization");
+    expect(a.ctl.online.actions().canSave).toBe(true);
+    a.ctl.online.interruptedReview("earning", "obsolete-response", prepared.reply.reviewId, prepared.reply.draft.version);
+    expect(a.ctl.online.actions().canSave).toBe(true);
+    a.ctl.online.interruptedReview("earning", "late-native-response", prepared.reply.reviewId, prepared.reply.draft.version);
+    expect(a.ctl.online.actions().canSave).toBe(false);
+  });
+
+  it("returns from local fallback only after cooldown and completion of its draft", async () => {
+    const a = conversation();
+    await a.turn("limited", "Sharma ji ke ghar 500 ka kaam kiya");
+    await a.gateway.handle({ action: "model_limited", turnId: "limited", retryAt: Date.now() - 1 });
+    expect(a.gateway.usesLocalParser()).toBe(true);
+    await a.turn("approval", "yes");
+    expect(await a.ledger.transactions()).toHaveLength(1);
+    const next: any = await a.turn("question", "What is pending from Sharma?");
+    expect(a.gateway.usesLocalParser()).toBe(false);
+    expect(next.generate).toBe(true);
+  });
   it("keeps request receipts out of model snapshots", async () => {
     const a = conversation();
     await a.turn("one", "Tell me my balance");

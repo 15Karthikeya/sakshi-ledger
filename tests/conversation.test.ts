@@ -9,6 +9,23 @@ async function withSharma() {
 const pending = async (s: Awaited<ReturnType<typeof withSharma>>) => (await s.ledger.summary({ employerId: s.e.id })).balancePaise;
 
 describe("conversation", () => {
+  it("reviews a new employer and payment once, and creates neither on cancellation", async () => {
+    const s = setup();
+    const review = await s.ctl.handle("Rahul ji se 2000 mile");
+    expect(review.phase).toBe("CONFIRMING");
+    expect(await s.ledger.employers()).toHaveLength(0);
+    await s.ctl.handle("cancel");
+    expect(await s.ledger.employers()).toHaveLength(0);
+    expect(await s.ledger.transactions()).toHaveLength(0);
+  });
+
+  it("does not interpret permission to add a person as financial approval", async () => {
+    const s = setup();
+    await s.ctl.handle("Rahul ji ke ghar 500 ka kaam kiya");
+    await s.ctl.handle("yes, add the person");
+    expect(await s.ledger.transactions()).toHaveLength(0);
+    expect(await s.ledger.employers()).toHaveLength(0);
+  });
   it("never saves without confirmation; saves after 'yes'", async () => {
     const s = await withSharma();
     const r = await s.ctl.handle("Aaj Sharma ji ke ghar 500 ka kaam kiya");
