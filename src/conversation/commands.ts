@@ -15,6 +15,7 @@ export const operations = [
 export type Operation = (typeof operations)[number];
 export interface Command {
   operation: Operation;
+  target?: "active";
   draftId?: string;
   revision?: number;
   reviewId?: string;
@@ -49,7 +50,7 @@ export interface Command {
     "employer" | "amount" | "kind" | "date" | "ambiguous" | "unsupported";
 }
 const properties = {
-  draftId: {}, revision: {}, reviewId: {}, evidence: {}, decision: {}, dailyRate: {}, workDays: {},
+  target: {}, draftId: {}, revision: {}, reviewId: {}, evidence: {}, decision: {}, dailyRate: {}, workDays: {},
   recordId: {}, clear: {}, duplicateDecision: {}, offset: {}, limit: {}, newTask: {}, reviewWhenReady: {}, deferReview: {}, finalResponse: {}, earnedDate: {}, receivedDate: {},
   metric: {
     type: "string",
@@ -133,6 +134,8 @@ export function validateCommand(value: unknown): Command {
   };
   const only = controls[command.operation as Operation];
   if (only && Object.keys(command).some(k => !only.includes(k))) throw new Error("Fields conflict with the requested action");
+  if (command.target !== undefined && (command.target !== "active" || !["revise_entry", "review_entry"].includes(command.operation as string)))
+    throw new Error("Active targeting requires revise_entry or review_entry");
   for (const [key, item] of Object.entries(command)) {
     if (key === "operation") continue;
     if (!Object.hasOwn(properties, key))

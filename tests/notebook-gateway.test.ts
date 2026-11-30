@@ -47,7 +47,7 @@ describe("native notebook tool integration", () => {
     const payment: any = await command(a.gateway, { operation: "prepare_entry", employerName: "Rahul", received: "300" }, "payment-call", "payment");
     a.ctl.online.presentReview(payment.reply.reviewId);
     await turn(a.gateway, "yes", "payment-approval");
-    const approval = { operation: "respond_to_review", draftId: payment.reply.draft.id, revision: payment.reply.draft.version,
+    const approval = { operation: "respond_to_review", draftId: payment.reply.draft.id, revision: payment.reply.draft.revision,
       reviewId: payment.reply.reviewId, evidence: "yes", decision: "approve", finalResponse: true };
     const saved: any = await command(a.gateway, approval, "save-call", "payment-approval");
     expect(saved.delivery).toBe("terminal");
@@ -70,7 +70,7 @@ describe("native notebook tool integration", () => {
     const rejected: any = await command(a.gateway, { operation: "revise_entry", draftId: original.id,
       revision: original.version, earned: "800", amount: "800" }, "bad-fields");
     expect(rejected).toMatchObject({ error: true, code: "invalid_command", reason: "Conflicting amounts" });
-    expect(rejected.draft).toMatchObject({ id: original.id, version: original.version, earnedPaise: 80000, date: "2026-11-27" });
+    expect(rejected.draft).toMatchObject({ id: original.id, revision: original.version, earnedPaise: 80000, date: "2026-11-27" });
     expect(a.ctl.online.actions().canSave).toBe(false);
     expect(await command(a.gateway, { operation: "revise_entry", draftId: original.id, revision: original.version, earned: "800" }, "corrected"))
       .toMatchObject({ reply: { draft: { id: original.id, status: "review" } } });
@@ -419,7 +419,7 @@ it("revises one new-employer draft to yesterday and keeps it through a greeting"
   const draft = first.reply.draft;
   await turn(a.gateway, "New employer; change the date to yesterday", "correct");
   const changed = await command(a.gateway, { operation: "revise_entry", draftId: draft.id,
-    revision: draft.version, date: "2026-11-29" }, "revise", "correct") as any;
+    revision: draft.revision, date: "2026-11-29" }, "revise", "correct") as any;
   expect(changed.reply.draft.id).toBe(draft.id);
   expect(changed.reply.draft.date).toBe("2026-11-29");
   const greeting = await turn(a.gateway, "Hello", "greeting") as any;
@@ -427,4 +427,40 @@ it("revises one new-employer draft to yesterday and keeps it through a greeting"
   expect(greeting.context.draft.id).toBe(draft.id);
   expect(greeting.context.tasks).toHaveLength(0); // The active draft is already projected above.
   expect(await a.ledger.transactions()).toHaveLength(0);
+});
+
+
+it("draft identity recovery: unclassified value becomes the same review, then work and payment save exactly once", async () => {
+  const a = make();
+  await turn(a.gateway, "Unclassified value", "initial");
+  const initial: any = await command(a.gateway, { operation: "prepare_entry", employerName: "Regression employer", amount: "800" }, "initial", "initial");
+  const draft = initial.reply.draft;
+  expect(draft.revision).toBe(1);
+  expect(draft).not.toHaveProperty("version");
+  await turn(a.gateway, "That was earned work", "resolve");
+  const snapshot: any = await a.gateway.handle({ action: "context" });
+  expect(snapshot.context.draft).toMatchObject({ id: draft.id, revision: 1, unclassifiedPaise: 80000 });
+  expect(snapshot.context.tasks).toHaveLength(0);
+  const missing: any = await command(a.gateway, { operation: "revise_entry", draftId: draft.id, earned: "800" }, "missing", "resolve");
+  expect(missing.error).toBe(true);
+  expect(missing.recovery.draft).toMatchObject({ id: draft.id, revision: 1, unclassifiedPaise: 80000 });
+  const wrong: any = await command(a.gateway, { operation: "review_entry", target: "active", draftId: "incorrect" }, "wrong", "resolve");
+  expect(wrong.error).toBe(true);
+  const complete: any = await command(a.gateway, { operation: "revise_entry", target: "active", earned: "800" }, "correct", "resolve");
+  expect(complete.reply.draft).toMatchObject({ id: draft.id, revision: 2, status: "review", earnedPaise: 80000 });
+  expect(complete.reply.draft.unclassifiedPaise).toBeUndefined();
+  const staleArgs = { operation: "review_entry", target: "active", revision: 1 };
+  const stale: any = await command(a.gateway, staleArgs, "stale", "resolve");
+  expect(stale.error).toBe(true);
+  expect(stale.recovery.draft).toMatchObject({ id: draft.id, revision: 2 });
+  expect(await command(a.gateway, staleArgs, "stale-repeat", "resolve")).toEqual(stale);
+  const reviewed: any = await command(a.gateway, { operation: "review_entry", target: "active" }, "review", "resolve");
+  a.ctl.online.presentReview(reviewed.reply.reviewId);
+  await authorize(a, "yes", "save-work");
+  await turn(a.gateway, "Payment received", "payment");
+  const payment: any = await command(a.gateway, { operation: "prepare_entry", employerName: "Regression employer", received: "300" }, "payment", "payment");
+  a.ctl.online.presentReview(payment.reply.reviewId);
+  const saved = await authorize(a, "yes", "save-payment");
+  expect(saved.reply.balances[0].balancePaise).toBe(50000);
+  expect(await a.ledger.transactions()).toHaveLength(2);
 });

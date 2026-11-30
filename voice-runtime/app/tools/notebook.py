@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from app.tools.base import Schema, ToolDefinition
 
@@ -17,6 +17,27 @@ class ContextInput(Schema):
 
 
 class Command(Schema):
+    @field_validator("finalResponse", "deferReview", "reviewWhenReady", "newTask", "week", mode="before")
+    @classmethod
+    def normalize_boolean(cls, value):
+        # Sarvam also serializes JSON booleans as their literal strings.
+        # No truthiness coercion: arbitrary strings/numbers stay invalid.
+        if value == "true":
+            return True
+        if value == "false":
+            return False
+        return value
+
+    @field_validator("revision", mode="before")
+    @classmethod
+    def normalize_revision(cls, value):
+        # Sarvam sometimes quotes integer tool arguments despite an integer
+        # schema. Normalize only canonical positive integers; device-side exact
+        # draft/review revision checks remain mandatory and unchanged.
+        if isinstance(value, str) and value.isascii() and value.isdecimal() and value[0] != "0" and len(value) <= 15:
+            return int(value)
+        return value
+
     dailyRate: str | None = Field(default=None, pattern=r"^(?:0|[1-9]\d{0,12})(?:\.\d{1,2})?$")
     workDays: int | None = Field(default=None, ge=1, le=3660)
     deferReview: bool | None = Field(default=None, description="Preserve this intention without offering its review yet; prepare other independent intentions first.")
@@ -25,9 +46,10 @@ class Command(Schema):
     receivedDate: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     reviewWhenReady: bool | None = Field(default=None, description="Legacy optional hint; complete proposals automatically return their final financial review. Omit this field.")
     turnId: str = Field(min_length=1, max_length=100, description="Exact current user turnId from notebook state; never invent it.")
-    draftId: str | None = Field(default=None, max_length=100)
-    revision: int | None = Field(default=None, ge=1)
-    reviewId: str | None = Field(default=None, max_length=100)
+    target: Literal["active"] | None = Field(default=None, description="For revise_entry/review_entry only: explicitly use the device-owned active draft. Omit draftId/revision; any supplied identity must still match. Never use for approval or cancellation.")
+    draftId: str | None = Field(default=None, max_length=100, description="For respond_to_review REQUIRED: copy offeredReview.draftId. For revise/review prefer target=active.")
+    revision: int | None = Field(default=None, ge=1, description="JSON INTEGER, never a string. For respond_to_review REQUIRED: copy offeredReview.revision.")
+    reviewId: str | None = Field(default=None, max_length=100, description="For respond_to_review REQUIRED: copy offeredReview.id (not draftId).")
     evidence: str | None = Field(default=None, max_length=4000, description="For respond_to_review only: exact ENTIRE current user input, not a selective quote.")
     decision: Literal["approve", "reject"] | None = None
     recordId: str | None = Field(default=None, max_length=100)
@@ -48,10 +70,12 @@ class Command(Schema):
     employerName: str | None = Field(default=None, min_length=1, max_length=100)
     employerIds: list[str] | None = Field(default=None, min_length=1, max_length=100)
     earned: str | None = Field(
-        default=None, pattern=r"^(?:0|[1-9]\d{0,12})(?:\.\d{1,2})?$"
+        default=None, pattern=r"^(?:0|[1-9]\d{0,12})(?:\.\d{1,2})?$",
+        description="INR work value. 'I worked for 800' means earned='800'; do not use amount or ask for kind."
     )
     received: str | None = Field(
-        default=None, pattern=r"^(?:0|[1-9]\d{0,12})(?:\.\d{1,2})?$"
+        default=None, pattern=r"^(?:0|[1-9]\d{0,12})(?:\.\d{1,2})?$",
+        description="INR actually paid. 'Rahul gave me 300' means received='300'. OMIT earned entirely (never earned='0'), amount and earlier saved earnings."
     )
     amount: str | None = Field(
         default=None, pattern=r"^(?:0|[1-9]\d{0,12})(?:\.\d{1,2})?$",
@@ -107,12 +131,12 @@ def notebook_tools(bridge):
             name="notebook_command",
             title="Notebook action",
             description=(
-                "Query exact amounts, open statements, prepare or revise a draft. "
-                "Amounts are INR decimal strings. Draft IDs/revisions are device-owned. "
-                "Omitted fields on revise remain unchanged. "
-                "review_entry offers one final review. respond_to_review interprets only the "
-                "current actual user response to offeredReview; the device validates and commits. "
-                "Never invent approval or carry it across corrections. No guessed facts."
+                "Query verified totals or prepare/revise financial drafts using INR decimal strings. "
+                "For revise_entry/review_entry use target active or exact device draftId/revision. "
+                "Omitted fields remain unchanged; complete drafts return a final review. "
+                "Correct rejected proposals using recovery facts; never repeat or recreate them. "
+                "Keep IDs/errors internal. respond_to_review requires current user permission for "
+                "the exact offeredReview; never invent approval or reuse it after corrections."
             ),
             input_schema=Command,
             output_schema=NotebookResult,

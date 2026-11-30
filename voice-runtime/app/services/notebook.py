@@ -75,6 +75,9 @@ class NotebookBridge:
                              "Fields conflict with the requested action"}
                     logging.getLogger("sakshi.voice").warning(
                         "notebook_command_rejected reason=%s", reason if isinstance(reason, str) and reason in known else "proposal_rejected")
+                    # Expected command rejection is model-visible structured data,
+                    # not an exception that strips authoritative recovery facts.
+                    return result
                 raise ToolFailure(result.get("code", "proposal_rejected"), result.get("message", "Check the notebook."))
             return result
         except (asyncio.CancelledError, ToolFailure):

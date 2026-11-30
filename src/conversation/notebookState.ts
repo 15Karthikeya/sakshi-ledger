@@ -8,6 +8,7 @@ import { validDate, addDays } from "../domain/dates";
 import { ui } from "../i18n/ui";
 import { formatINR } from "../domain/money";
 import { messages } from "../i18n/messages";
+import { isStandaloneApproval } from "../nlu/text";
 
 type Draft = {
   originTurnId?: string;
@@ -119,6 +120,7 @@ export class NotebookState {
       const draft = this.drafts.get(key);
       return draft ? [{ id: draft.id, revision: draft.version, status: draft.status,
         employerName: draft.employerName, earnedPaise: draft.earnedPaise, paidPaise: draft.paidPaise,
+        unclassifiedPaise: draft.unclassifiedPaise, work: draft.work, missing: this.missing(draft),
         date: draft.date, earnedDate: draft.earnedDate, receivedDate: draft.receivedDate }] : [];
     }) };
   }
@@ -469,8 +471,28 @@ export class NotebookState {
         throw new NotebookError("Resume the existing intention during recovery; never recreate it");
     }
     let d = c.draftId ? this.drafts.get(c.draftId) : this.active ? this.drafts.get(this.active) : undefined;
+    // Only non-committing proposals may explicitly bind to the device-owned
+    // active draft in this authenticated turn. Never overwrite supplied identity.
+    if (c.target === "active" && ["revise_entry", "review_entry"].includes(c.operation)) {
+      const active = this.active ? this.drafts.get(this.active) : undefined;
+      if (!active || ["saved", "cancelled", "saving", "uncertain"].includes(active.status) ||
+          (c.draftId !== undefined && c.draftId !== active.id) ||
+          (c.revision !== undefined && c.revision !== active.version))
+        throw new NotebookError("Use the current draft ID and revision");
+      d = active;
+      c = { ...c, draftId: c.draftId ?? active.id, revision: c.revision ?? active.version };
+    }
     this.focus = "draft";
     const existingReview = this.validReview();
+    // A model may select review_entry again after a spoken yes. Preserve the
+    // user's response to the already presented review instead of replacing it.
+    // The normal approval path below still checks identity, expiry and ledger.
+    if (c.operation === "review_entry" && d && c.draftId === d.id && c.revision === d.version &&
+        this.reviewView()?.canRespond && this.turn?.review && isStandaloneApproval(this.turn.text)) {
+      c = { operation: "respond_to_review", draftId: d.id, revision: d.version,
+        reviewId: this.turn.review.id, decision: "approve", evidence: this.turn.text,
+        finalResponse: c.finalResponse };
+    }
     if (c.operation === "review_entry" && d && c.draftId === d.id && c.revision === d.version &&
         existingReview?.turn === turn && existingReview.draftId === d.id && existingReview.revision === d.version &&
         ["prepared", "awaiting_authorization"].includes(existingReview.status) && existingReview.ledger === JSON.stringify(all))

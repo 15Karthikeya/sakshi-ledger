@@ -14,6 +14,27 @@ function app() {
 }
 
 describe("native response receipts and financial review lifecycle", () => {
+  it.each(["Yeah, that's correct.", "Yes."])("saves once when the model repeats review after %s", async text => {
+    const a = app(), offer = await a.prepare(), d = a.state.view()!;
+    a.state.started("t1", "speech");
+    a.state.spokenReview("t1", "speech", offer.reviewId!, d.version);
+    a.state.beginTurn("approval", text);
+    const saved = await a.run({ operation: "review_entry", target: "active" }, "approval");
+    expect(saved.saved).toBeTruthy();
+    expect(await a.ledger.transactions()).toHaveLength(1);
+    a.state.beginTurn("repeat", "Yes.");
+    await expect(a.run({ operation: "review_entry", target: "active" }, "repeat")).rejects.toThrow();
+    expect(await a.ledger.transactions()).toHaveLength(1);
+  });
+
+  it.each(["Yes, but make it 800", "Is that correct?", "Yeah, that's not correct."])("does not save a repeated review for %s", async text => {
+    const a = app(), offer = await a.prepare();
+    a.state.presentReview(offer.reviewId!);
+    a.state.beginTurn("correction", text);
+    await a.run({ operation: "review_entry", target: "active" }, "correction");
+    expect(await a.ledger.transactions()).toHaveLength(0);
+  });
+
   it("prepares and reviews in one tool call without authorizing an unseen review", async () => {
     const a = app(), offer = await a.prepare(), d = a.state.view()!;
     expect(a.state.reviewView()).toMatchObject({ status: "prepared", canSave: false });

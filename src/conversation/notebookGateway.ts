@@ -6,12 +6,19 @@ import { isStandaloneApproval } from "../nlu/text";
 type LocalReply = { generate: false; handled?: true; localSay?: string; localReviewId?: string };
 import type { TurnReceipt } from "./lifecycle";
 
+/** Keep UI version internal; model commands consistently use revision. */
+function modelDraft(draft: Reply["draft"]) {
+  if (!draft) return undefined;
+  const { version, ...facts } = draft;
+  return { ...facts, revision: version };
+}
+
 /** Model disclosure is independent of UI receipts and the full notebook memory. */
 function modelContext(context: Awaited<ReturnType<ConversationController["online"]["context"]>>, taskOffset = 0) {
   const { requests: _requests, employers, ...facts } = context;
   const tasks = facts.tasks.filter(task => task.id !== facts.draft?.id)
     .sort((a, b) => Number(b.originTurnId === facts.draft?.originTurnId) - Number(a.originTurnId === facts.draft?.originTurnId));
-  return { ...facts, taskCount: tasks.length,
+  return { ...facts, draft: modelDraft(facts.draft), taskCount: tasks.length,
     nextTaskOffset: taskOffset + 6 < tasks.length ? taskOffset + 6 : undefined,
     tasks: tasks.slice(taskOffset, taskOffset + 6).map(({ id, originTurnId, revision, status, employerName }) => ({ id, originTurnId, revision, status, employerName })),
     employers: employers.map(({ id, name, aliases }) => ({ id, name, aliases: aliases.slice(0, 3) })) };
@@ -29,6 +36,7 @@ export class NotebookGateway {
   private modelRetryAt = 0;
   private localReplies = new Map<string, { text: string; result: Promise<LocalReply> }>();
   private cancellation = new AbortController();
+  private rejected = new Map<string, unknown>();
   private calls = new Map<
     string,
     { digest: string; result: Promise<unknown> }
@@ -287,6 +295,14 @@ export class NotebookGateway {
       return this.rejection("stale_tool_call", "The user turn changed. Read current notebook context before proposing another action.");
     if (typeof v.callId !== "string" || !/^[\w-]{1,128}$/.test(v.callId))
       return this.rejection("invalid_call_id", "Use the stable bridge-normalized tool call ID.");
+    const rejectionKey = JSON.stringify([this.generation, v.command, modelDraft(this.controller.online.view())]);
+    if (this.rejected.has(rejectionKey)) return this.rejected.get(rejectionKey);
+    const reject = (result: unknown) => {
+      if (this.rejected.size >= 256) this.rejected.delete(this.rejected.keys().next().value!);
+      this.rejected.set(rejectionKey, result);
+      this.rejected.set(JSON.stringify([this.generation, v.command, modelDraft(this.controller.online.view())]), result);
+      return result;
+    };
     let command;
     try {
       command = validateCommand(v.command);
@@ -298,9 +314,10 @@ export class NotebookGateway {
       const guidance = reason === "Conflicting amounts"
         ? " Send either amount (unclassified) OR earned/received, never both."
         : " Correct the rejected fields and retry with a new call ID.";
-      return { ...this.rejection("invalid_command", reason, guidance),
-        draft: this.controller.online.currentReply()?.draft,
-        missing: this.controller.online.currentReply()?.missing };
+      return reject({ ...this.rejection("invalid_command", reason, guidance),
+        draft: modelDraft(this.controller.online.currentReply()?.draft),
+        missing: this.controller.online.currentReply()?.missing,
+        recovery: { draft: modelDraft(this.controller.online.view()), missing: this.controller.online.currentReply()?.missing, turnId: this.turn } });
     }
     const digest = JSON.stringify(
       Object.fromEntries(Object.entries(command).sort()),
@@ -323,8 +340,11 @@ export class NotebookGateway {
         reply = await this.controller.online.execute(command, v.turnId as string, signal);
       } catch (error) {
         if (this.closed || generation !== this.generation) throw new Error("Obsolete request; inspect the notebook for any committed outcome");
-        return this.rejection(error instanceof NotebookError ? "proposal_rejected" : "outcome_unconfirmed",
-          error instanceof NotebookError ? error.message : "Check the notebook before retrying. No rollback or successful save is assumed.");
+        const current = await this.controller.online.context();
+        return reject({ ...this.rejection(error instanceof NotebookError ? "proposal_rejected" : "outcome_unconfirmed",
+          error instanceof NotebookError ? error.message : "Check the notebook before retrying. No rollback or successful save is assumed."),
+          recovery: { draft: modelDraft(current.draft), missing: current.missing, turnId: current.turnId,
+            authorization: "fresh_review_required", retry: "Correct the rejected arguments; do not repeat them. Use target active for revise/review or the authoritative identity. Never cancel or recreate for recovery. Keep technical errors internal." } });
       }
       if (this.closed || generation !== this.generation)
         throw new Error("Stale proposal");
@@ -385,7 +405,7 @@ function voiceReply(reply: Reply) {
     phase: reply.phase,
     expectsAnswer: reply.expectsAnswer,
     ignored: reply.ignored,
-    draft: reply.draft,
+    draft: modelDraft(reply.draft),
     saved: !!reply.saved?.length,
     savedCount: reply.saved?.length ?? 0,
     alreadySaved: reply.alreadySaved,

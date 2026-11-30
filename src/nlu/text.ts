@@ -252,7 +252,9 @@ export const WORDS = {
 };
 
 export function isStandaloneApproval(text: string): boolean {
-  return WORDS.yes.includes(text.toLowerCase().normalize("NFC").trim().replace(/[.!।]+$/u, "").trim());
+  const normalized = text.toLowerCase().normalize("NFC").trim().replace(/[.!।]+$/u, "").trim();
+  return WORDS.yes.includes(normalized) ||
+    /^(?:(?:yes|yeah|yep)[,\s]+)?(?:that['’]s|that is|it['’]s|it is) (?:correct|right)$/.test(normalized);
 }
 
 export const WORK_LABELS: [string[], string][] = [

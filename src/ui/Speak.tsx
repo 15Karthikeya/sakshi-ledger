@@ -38,15 +38,9 @@ import { microphoneLease } from "./voice";
 import { VoiceConsent } from "./VoiceConsent";
 import { NotebookGateway } from "../conversation/notebookGateway";
 import type { VoiceSession } from "../voice/session";
+import { upsertChatMessage, type ChatMessage } from "./chatMessages";
+export type { ChatMessage } from "./chatMessages";
 
-export interface ChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-  turnId?: string;
-  order?: number;
-  interrupted?: boolean;
-}
 interface Props extends Shared {
   openTransaction: (id: string) => void;
   messages: ChatMessage[];
@@ -115,7 +109,6 @@ export default function Speak(p: Props) {
   const recovery = onlineUsed && !offlineMode && !localVoice ? notebook.recoveryAction(live) : undefined;
   const hiddenTurns = useRef(new Set<string>());
   const localTurns = useRef(new Set<string>());
-  const localDraftMessages = useRef(new Set<string>());
   const automatic = localVoice ? undefined : notebook.automaticRecovery();
   const currentRequestId = notebook.turns().at(-1)?.id;
   const recoveryAllowed = useRef(false);
@@ -227,7 +220,6 @@ export default function Speak(p: Props) {
     setOfflineMode(false); setOnlineUsed(false);
     hiddenTurns.current.clear();
     localTurns.current.clear();
-    localDraftMessages.current.clear();
   }, [session]);
   useEffect(() => {
     const pause = () => {
@@ -253,16 +245,9 @@ export default function Speak(p: Props) {
   }, [employers, txs]);
   const received = useMemo(() => summarize(txs).receivedPaise, [txs]);
 
-  function recordReceipt(result: Reply, local: boolean) {
+  function recordReceipt(result: Reply) {
     if (!result.saved?.length && !result.alreadySaved && !result.cancelledDraft) return false;
     const draft = result.receiptDraft ?? result.draft;
-    const turns = new Set(notebook.turns()
-      .filter(turn => draft?.id && turn.draftId === draft.id)
-      .map(turn => turn.id));
-    if (result.turnId) turns.add(result.turnId);
-    turns.forEach(id => hiddenTurns.current.add(id));
-    const localMessages = local ? new Set(localDraftMessages.current) : undefined;
-    if (local) localDraftMessages.current.clear();
     const earnedDate = draft?.earnedDate ?? draft?.date;
     const receivedDate = draft?.receivedDate ?? draft?.date;
     const splitDates = draft?.earnedPaise !== undefined && draft.paidPaise !== undefined && earnedDate !== receivedDate;
@@ -271,17 +256,17 @@ export default function Speak(p: Props) {
       draft.paidPaise !== undefined && `${t("Received")} ${formatINR(draft.paidPaise)}${splitDates ? ` (${receivedDate})` : ""}`,
       !splitDates && draft.date].filter(Boolean);
     const label = t(result.cancelledDraft ? "Cancelled" : "Saved");
-    const message: ChatMessage = { id: `receipt:${draft?.id ?? result.turnId ?? crypto.randomUUID()}`,
-      role: "assistant", text: detail?.length ? [label, ...detail].join(" · ") : result.say.trim() || label };
-    p.setMessages(rows => [...rows.filter(row => row.id !== message.id && !localMessages?.has(row.id) &&
-      (!row.turnId || !turns.has(row.turnId))), message].slice(-60));
+    const order = notebook.turns().find(turn => turn.id === result.turnId)?.order;
+    const message: ChatMessage = { id: result.turnId ? `reply:${result.turnId}` : `receipt:${draft?.id ?? crypto.randomUUID()}`,
+      role: "assistant", text: result.say.trim() || (detail?.length ? [label, ...detail].join(" · ") : label),
+      turnId: result.turnId, order: order === undefined ? undefined : order * 2 + 1, receipt: true };
+    p.setMessages(rows => upsertChatMessage(rows, message));
     return true;
   }
 
   function clearChat() {
     notebook.turns().forEach(turn => hiddenTurns.current.add(turn.id));
     p.messages.forEach(message => { if (message.turnId) hiddenTurns.current.add(message.turnId); });
-    localDraftMessages.current.clear();
     p.setMessages([]);
   }
 
@@ -381,13 +366,8 @@ export default function Speak(p: Props) {
       await p.refresh();
       if (result.ignored || my !== token.current) return false;
       setReply(result);
-      const userId = localUserId;
       const answerId = crypto.randomUUID();
-      if (result.draft || result.saved?.length || result.cancelledDraft) {
-        localDraftMessages.current.add(userId);
-        localDraftMessages.current.add(answerId);
-      }
-      if (!recordReceipt(result, true) && result.say)
+      if (!recordReceipt(result) && result.say)
         p.setMessages((rows) =>
           [
             ...rows,
@@ -636,11 +616,7 @@ export default function Speak(p: Props) {
         const order = notebook.turns().find(turn => turn.id === turnId)?.order;
         const message: ChatMessage = { id: role === "assistant" && turnId ? `reply:${turnId}` : id,
           role, text, turnId, order: order === undefined ? undefined : order * 2 + (role === "assistant" ? 1 : 0), interrupted: provenance?.interrupted };
-        p.setMessages(rows => {
-          const index = rows.findIndex(row => row.id === message.id);
-          const next = [...rows]; if (index < 0) next.push(message); else next[index] = message;
-          return next.sort((a, b) => (a.order ?? -1) - (b.order ?? -1)).slice(-60);
-        });
+        p.setMessages(rows => upsertChatMessage(rows, message));
       };
       const linkedNotebook = new NotebookGateway(
         session.controller,
@@ -655,12 +631,9 @@ export default function Speak(p: Props) {
           if (local) {
             setLocalVoice(true);
             if (result.turnId) localTurns.current.add(result.turnId);
-            if (result.turnId && (result.draft || result.saved?.length || result.cancelledDraft))
-              localDraftMessages.current.add(result.turnId);
           }
-          if (!recordReceipt(result, !!local) && local && result.say && result.turnId) {
+          if (!recordReceipt(result) && local && result.say && result.turnId) {
             append(`reply:${result.turnId}`, "assistant", result.say, { turnId: result.turnId });
-            if (result.draft) localDraftMessages.current.add(`reply:${result.turnId}`);
           }
           if (result.navigate) {
             p.setStatementFor(
@@ -906,7 +879,7 @@ export default function Speak(p: Props) {
         : await session.controller.online.cancelFromUI(draft.id, draft.version);
       if (notebookOwner.current !== notebook) return;
       setReply(result); await p.refresh();
-      if (!recordReceipt(result, false) && result.say) {
+      if (!recordReceipt(result) && result.say) {
         const order = notebook.turns().find(turn => turn.id === result.turnId)?.order;
         const message: ChatMessage = { id: `receipt:${draft.id}`, role: "assistant", text: result.say,
           turnId: result.turnId, order: order === undefined ? undefined : order * 2 + 1 };

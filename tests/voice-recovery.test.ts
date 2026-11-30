@@ -21,7 +21,7 @@ describe("native recovery and verified financial delivery", () => {
     expect(a.ctl.online.actions().canSave).toBe(false);
     await a.turn("answer", "That was work I did");
     const complete = await a.command("answer", { operation: "revise_entry", draftId: incomplete.reply.draft.id,
-      revision: incomplete.reply.draft.version, earned: "800" });
+      revision: incomplete.reply.draft.revision, earned: "800" });
     expect(complete.reply.draft).toMatchObject({ id: incomplete.reply.draft.id, earnedPaise: 80000, date: "2026-11-27", status: "review" });
     expect(complete.reply.draft.unclassifiedPaise).toBeUndefined();
     expect(complete.reply.missing).toEqual([]);
@@ -37,7 +37,7 @@ describe("native recovery and verified financial delivery", () => {
     a.ctl.online.presentReview(prepared.reply.reviewId);
     await a.turn("approve", "yes");
     const saved = await a.command("approve", { operation: "respond_to_review", draftId: prepared.reply.draft.id,
-      revision: prepared.reply.draft.version, reviewId: prepared.reply.reviewId, decision: "approve", evidence: "yes", finalResponse: true });
+      revision: prepared.reply.draft.revision, reviewId: prepared.reply.reviewId, decision: "approve", evidence: "yes", finalResponse: true });
     expect(saved.delivery).toBe("terminal");
     expect(saved.reply.balances).toMatchObject([{ employerId: employer.id, balancePaise: 50000 }]);
     expect(saved.reply.say).toContain("500");
@@ -50,7 +50,7 @@ describe("native recovery and verified financial delivery", () => {
     a.ctl.online.presentReview(prepared.reply.reviewId);
     await a.turn("permission", "yes");
     const saved = await a.command("permission", { operation: "respond_to_review", draftId: prepared.reply.draft.id,
-      revision: prepared.reply.draft.version, reviewId: prepared.reply.reviewId, decision: "approve", evidence: "yes",
+      revision: prepared.reply.draft.revision, reviewId: prepared.reply.reviewId, decision: "approve", evidence: "yes",
       ...(finalResponse === undefined ? {} : { finalResponse }) });
     expect(saved.delivery).toBe(finalResponse === true ? "terminal" : "continue");
     expect(await a.ledger.employers()).toHaveLength(1);
@@ -66,7 +66,7 @@ describe("native recovery and verified financial delivery", () => {
     a.ctl.online.presentReview(prepared.reply.reviewId);
     await a.turn("permission", "yes");
     const saved = await a.command("permission", { operation: "respond_to_review", draftId: prepared.reply.draft.id,
-      revision: prepared.reply.draft.version, reviewId: prepared.reply.reviewId, decision: "approve", evidence: "yes", finalResponse: true });
+      revision: prepared.reply.draft.revision, reviewId: prepared.reply.reviewId, decision: "approve", evidence: "yes", finalResponse: true });
     expect(saved.reply.saved).toBe(true);
     expect(saved.delivery).toBe("continue");
     expect((await a.ctl.online.context()).tasks).toMatchObject([{ employerName: "Sita" }]);
@@ -81,9 +81,9 @@ describe("native recovery and verified financial delivery", () => {
     a.ctl.online.started("earning", "late-native-response");
     expect(a.ctl.online.turns().at(-1)?.status).toBe("awaiting_authorization");
     expect(a.ctl.online.actions().canSave).toBe(true);
-    a.ctl.online.interruptedReview("earning", "obsolete-response", prepared.reply.reviewId, prepared.reply.draft.version);
+    a.ctl.online.interruptedReview("earning", "obsolete-response", prepared.reply.reviewId, prepared.reply.draft.revision);
     expect(a.ctl.online.actions().canSave).toBe(true);
-    a.ctl.online.interruptedReview("earning", "late-native-response", prepared.reply.reviewId, prepared.reply.draft.version);
+    a.ctl.online.interruptedReview("earning", "late-native-response", prepared.reply.reviewId, prepared.reply.draft.revision);
     expect(a.ctl.online.actions().canSave).toBe(false);
   });
 
@@ -139,7 +139,7 @@ describe("native recovery and verified financial delivery", () => {
     a.ctl.online.presentReview(prepared.reply.reviewId);
     await a.turn("approval", "Yes, save it");
     const result = await a.command("approval", { operation: "respond_to_review", draftId: prepared.reply.draft.id,
-      revision: prepared.reply.draft.version, reviewId: prepared.reply.reviewId, evidence: "Yes, save it", decision: "approve", finalResponse: true });
+      revision: prepared.reply.draft.revision, reviewId: prepared.reply.reviewId, evidence: "Yes, save it", decision: "approve", finalResponse: true });
     expect(result.delivery).toBe("terminal");
     const records = await a.ledger.transactions();
     expect(records.find(row => row.type === "WORK_LOGGED")?.effectiveDate).toBe("2026-11-27");
@@ -164,7 +164,7 @@ describe("native recovery and verified financial delivery", () => {
     expect(draft.reply.missing).toContain("date");
     await a.turn("clarify", "The work was yesterday");
     const revised = await a.command("clarify", { operation: "revise_entry", draftId: draft.reply.draft.id,
-      revision: draft.reply.draft.version, earnedDate: "2026-11-27" });
+      revision: draft.reply.draft.revision, earnedDate: "2026-11-27" });
     expect(revised.reply.missing).not.toContain("date");
     expect(revised.reply.reviewId).toBeTruthy();
   });

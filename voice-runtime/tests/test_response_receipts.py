@@ -178,3 +178,28 @@ def test_explicit_resume_uses_device_reconciliation_and_never_regenerates_a_comp
         bridge.begin_turn.assert_awaited_once_with("balance", "input", None, True)
         session.generate_reply.assert_not_called()
     asyncio.run(check())
+
+
+def test_command_recovery_reaches_model_without_tool_failure():
+    import json
+    recovery = {"error": True, "code": "proposal_rejected", "reason": "Use the current draft ID and revision",
+                "recovery": {"draft": {"id": "device-draft", "revision": 2, "unclassifiedPaise": 80000}, "missing": ["kind"]}}
+    async def check():
+        room = SimpleNamespace(local_participant=SimpleNamespace(perform_rpc=AsyncMock(return_value=json.dumps(recovery))))
+        bridge = NotebookBridge(room, "worker")
+        bridge.turn_id = "turn"
+        bridge.review_offer = ("obsolete",)
+        result = await bridge.command({"operation": "review_entry", "revision": 1}, "provider.call", "turn")
+        assert result == recovery
+        assert bridge.review_offer is None and bridge.terminal_offer is None
+    # All awaits complete immediately in these mocks; no event loop or network.
+    coroutine = check()
+    with pytest.raises(StopIteration):
+        coroutine.send(None)
+
+
+def test_notebook_tools_construct_with_valid_metadata():
+    from app.tools.notebook import notebook_tools
+    tools = notebook_tools(SimpleNamespace())
+    assert {tool.name for tool in tools} == {"notebook_context", "notebook_command"}
+    assert all(len(tool.description) <= 500 for tool in tools)

@@ -85,20 +85,29 @@ test("worker records compound amount, rejects invalid correction, pays, reloads 
   expect(errors).toEqual([]);
 });
 
-test("terminal entries leave receipts and clearing chat preserves the ledger", async ({ page }) => {
+test("saving preserves the conversation and pending balance; clearing chat preserves the ledger", async ({ page }) => {
   await english(page);
   await addWork(page);
   const chat = page.locator(".chat-line");
-  await expect(chat).toHaveCount(1);
-  await expect(chat.first()).toContainText("Saved");
+  await expect(page.locator(".chat-line.user").first()).toContainText("Sharma ji five hundred fifty ka kaam kiya");
+  await expect(page.locator(".chat-line.assistant").last()).toContainText("Saved");
+  await expect(page.locator(".chat-line.assistant").last()).toContainText("550 is still pending");
+  await command(page, "Sharma ji 200 mile");
+  await command(page, "yes");
+  await expect(page.locator(".chat-line.user")).toHaveCount(4);
+  await expect(page.locator(".chat-line.user").nth(2)).toContainText("Sharma ji 200 mile");
+  await expect(page.locator(".chat-line.user").last().locator("p")).toHaveText("yes");
+  await expect(page.locator(".chat-line.assistant").last()).toContainText("350 is still pending");
+  await expect(page.locator(".chat-line.assistant").filter({ hasText: "550 is still pending" })).toHaveCount(1);
+  await page.screenshot({ path: "test-results/chat-saved-history.png", fullPage: true });
   await command(page, "Sharma ji 200 mile");
   await command(page, "cancel");
-  await expect(chat).toHaveCount(2);
+  await expect(page.locator(".chat-line.user")).toHaveCount(6);
   await expect(chat.last()).toContainText("Cancelled");
   await page.getByRole("button", { name: "Clear chat", exact: true }).click();
   await expect(chat).toHaveCount(0);
   await page.getByRole("button", { name: "Ledger", exact: true }).click();
-  await expect(page.locator(".ledger-card")).toContainText("550");
+  await expect(page.locator(".ledger-card")).toContainText("350");
   await page.getByRole("button", { name: "Statement", exact: true }).click();
   await expect(page.locator("#statement-print")).toContainText("550");
 });
