@@ -8,6 +8,11 @@ import {
   ArrowDownLeft,
   Plus,
   ChevronRight,
+  BriefcaseBusiness,
+  FileText,
+  Lightbulb,
+  Wallet,
+  UserRound,
 } from "lucide-react";
 import {
   useEffect,
@@ -64,6 +69,7 @@ interface Props extends Shared {
   setWorkerName: (n: string) => void;
 }
 type CaptureStage = "idle" | "permission" | "listening" | "transcribing";
+const exampleIcon = { work: BriefcaseBusiness, payment: ArrowDownLeft, balance: Wallet, statement: FileText };
 export default function Speak(p: Props) {
   const { session, lang, employers, txs, kit, metrics, preferences } = p,
     t = ui(lang);
@@ -87,6 +93,7 @@ export default function Speak(p: Props) {
   const [busy, setBusy] = useState(false);
   const onConversationScroll = useConversationScroll(chatRef, following, setFollowing);
   const [typed, setTyped] = useState("");
+  const typedInput = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
   const [consent, setConsent] = useState<number | null>(null);
   const [fallback, setFallback] = useState<number | null>(null);
@@ -123,7 +130,10 @@ export default function Speak(p: Props) {
 
   useLayoutEffect(() => {
     liveSession.current?.allowCapture(p.active && !p.settings && !document.hidden);
-    if (!p.active || p.settings) cancelCapture();
+    if (!p.active || p.settings) {
+      cancelCapture();
+      if (liveRequest.current && !liveReady) stopLive();
+    }
   }, [p.active, p.settings]);
   useEffect(() => {
     if (!p.active || p.settings || !expanded || !reply?.review || reply.review.status !== "prepared") return;
@@ -274,7 +284,7 @@ export default function Speak(p: Props) {
         return true;
       } catch {
         notebook.failedSend(pending.id);
-        if (notebookOwner.current !== notebook) return false;
+        if (notebookOwner.current !== notebook || !activeScreen.current) return false;
         setError(t(!p.textReady && !liveSession.current
           ? p.readinessReason === "setup_required" ? "Assistance setup needed" : "Assistance not ready"
           : "Conversation send failed"));
@@ -537,9 +547,11 @@ export default function Speak(p: Props) {
     }
     if (liveRequest.current) return;
     const request = new AbortController();
+    const browserVoice = textOnly ? -1 : kit.stt.findIndex(({ name }) => name === "browser");
     liveRequest.current = request;
     setLiveConsent(false);
     setLiveReady(false);
+    setFallback(null);
     cancelCapture();
     stopSpeech();
     setError("");
@@ -601,6 +613,7 @@ export default function Speak(p: Props) {
             setMicEnabled(false);
             setEngineState("error");
             setError(t("Conversation disconnected"));
+            if (browserVoice >= 0) setFallback(browserVoice);
             setReply(session.controller.online.currentReply() ?? null);
             setBusy(false);
             setSpeaking(false);
@@ -621,6 +634,7 @@ export default function Speak(p: Props) {
       if (!canceled) {
         setLive(false);
         setError(t("Live voice failed"));
+        if (browserVoice >= 0) setFallback(browserVoice);
       }
     }
   }
@@ -628,6 +642,7 @@ export default function Speak(p: Props) {
   useEffect(() => {
     if (p.settings) {
       cancelCapture();
+      setError("");
       void liveSession.current?.setMicrophone(false).catch(() => undefined);
       stopSpeech();
       interpretation.current?.abort();
@@ -702,6 +717,7 @@ export default function Speak(p: Props) {
       return;
     }
     if (stage === "transcribing" || stage === "permission") { cancelCapture(); return; }
+    if (!captureActive) manuallyClosed.current = false;
     if (!offlineMode && (p.speechReady || liveSession.current?.supportsMicrophone)) {
       const approved = preferences.get("micConsent.livekit.v1") === "on";
       if (approved) void startLive(false).catch(() => setError(t("Live voice failed")));
@@ -713,8 +729,16 @@ export default function Speak(p: Props) {
   async function submitTyped() {
     const text = typed.trim();
     if (!text || sending) return;
+    manuallyClosed.current = false;
     const accepted = await process(text);
     if (accepted) setTyped(current => current.trim() === text ? "" : current);
+  }
+  function updateTyped(value: string) {
+    setTyped(value);
+    if (online) {
+      if (value.trim()) notebook.beginInput("text");
+      else notebook.endInput();
+    }
   }
   async function draftAction(save: boolean) {
     if (!onlineUsed || offlineMode) { await process(save ? "yes" : "cancel"); return; }
@@ -786,19 +810,22 @@ export default function Speak(p: Props) {
             aria-label={t("All saved records")}
           >
             <SummaryCard
+              label={t("To collect")}
+              value={formatINR(owed.total)}
+              tone="pending"
+              balance
+              icon={<Wallet size={19} />}
+            />
+            <SummaryCard
               label={t("Total earned")}
               value={formatINR(totals.earnedPaise)}
+              icon={<BriefcaseBusiness size={17} />}
             />
             <SummaryCard
               label={t("Received so far")}
               value={formatINR(received)}
               tone="received"
-            />
-            <SummaryCard
-              label={t("To collect")}
-              value={formatINR(owed.total)}
-              tone="pending"
-              balance
+              icon={<ArrowDownLeft size={18} />}
             />
           </div>
           <div
@@ -822,14 +849,16 @@ export default function Speak(p: Props) {
                           : "neutral"
                     }
                   >
-                    {t(stateLabel[displayState])}
+                    {displayState === "ready" && !live && (offlineMode || (!cloudUnderstanding && !p.speechReady))
+                      ? t("On-device mode")
+                      : t(stateLabel[displayState])}
                   </StatusBadge>
                 </span>
               </div>
               <button
                 type="button"
                 className={`voice-orbit ${captureActive || speaking || micEnabled ? "is-active" : ""}`}
-                aria-label={t("Voice control")}
+                aria-label={micEnabled ? t("Mute microphone") : status}
                 aria-describedby="voice-state"
                 aria-pressed={captureActive || micEnabled}
                 disabled={busy && !speaking && !live && !captureActive}
@@ -840,6 +869,7 @@ export default function Speak(p: Props) {
                 ) : (
                   <Mic aria-hidden="true" size={21} />
                 )}
+                <span>{micEnabled ? t("Mute microphone") : status}</span>
               </button>
               <button
                 className="voice-expand"
@@ -858,7 +888,6 @@ export default function Speak(p: Props) {
                 )}
               </button>
             </div>
-            <div className="conversation-fade" aria-hidden="true" />
             {!expanded && (
               <p className="voice-caption" aria-live="polite">
                 {p.messages.at(-1)?.text ??
@@ -991,43 +1020,20 @@ export default function Speak(p: Props) {
             {fallback !== null && stage === "idle" && (
               <button
                 className="text-link"
-                onClick={() => setConsent(fallback)}
+                onClick={() => {
+                  setOfflineMode(true);
+                  setConsent(fallback);
+                }}
               >
                 {t("Try browser voice")}
               </button>
             )}
-            <div className="conversation-controls">
-              <span className="live-status" role="status">{live ? t(engineState === "reconnecting" ? "Reconnecting" : engineState === "interrupted" ? "Interrupted" : "Conversation connected") : t(offlineMode || !cloudUnderstanding ? "Offline compatibility" : "Ready")}</span>
+            {(live || (cloudUnderstanding && (offlineMode || !p.textReady || !!error))) && <div className="conversation-controls">
+              {live && <span className="live-status" role="status">{t(engineState === "reconnecting" ? "Reconnecting" : engineState === "interrupted" ? "Interrupted" : "Conversation connected")}</span>}
               {live && speaking && <button type="button" className="text-link" onClick={() => { void liveSession.current?.interrupt().catch(() => setError(t("Live voice failed"))); }}>{t("Stop reply")}</button>}
               {live && liveReady && <button type="button" className="text-link" onClick={stopLive}>{t("End voice conversation")}</button>}
               {cloudUnderstanding && (offlineMode || (!live && (!p.textReady || !!error))) && <button type="button" className="text-link" onClick={() => { stopLive(); setOfflineMode(!offlineMode); setReply(offlineMode ? session.controller.online.currentReply() ?? null : session.controller.reviewCurrent()); setError(""); }}>{t(offlineMode ? "Use model assistance" : "Use offline compatibility")}</button>}
-            </div>
-            {p.mode === "practice" && (
-              <div className="practice-tools">
-                {!p.guest && <button className="text-link" onClick={() => p.setMode("real")}>
-                  {t("Exit practice")}
-                </button>}
-                {PRACTICE.map((x, i) => (
-                  <button
-                    key={x.id}
-                    className="period-chip"
-                    disabled={inputDisabled}
-                    onClick={() => void process(x.text)}
-                  >
-                    {t(
-                      (
-                        [
-                          "Practice work",
-                          "Practice payment",
-                          "Practice balance",
-                          "Practice statement",
-                        ] as const
-                      )[i],
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
+            </div>}
             <form
               className="chat-composer"
               onSubmit={(e) => {
@@ -1035,28 +1041,15 @@ export default function Speak(p: Props) {
                 if (!inputDisabled) void submitTyped();
               }}
             >
-              <button
-                type="button"
-                className={`mic-action ${captureActive || speaking || micEnabled ? "recording" : ""}`}
-                disabled={busy && !speaking && !live && !captureActive}
-                aria-label={micEnabled ? t("Mute microphone") : status}
-                aria-pressed={captureActive || micEnabled}
-                onClick={handleVoiceAction}
-              >
-                {captureActive || micEnabled ? (
-                  <Square aria-hidden="true" size={19} />
-                ) : (
-                  <Mic aria-hidden="true" size={21} />
-                )}
-              </button>
               <label className="sr-only" htmlFor="typed-command">
                 {t("Type command")}
               </label>
               <input
                 id="typed-command"
+                ref={typedInput}
                 value={typed}
                 maxLength={1000}
-                onChange={(e) => { setTyped(e.target.value); if (online) { if (e.target.value.trim()) notebook.beginInput("text"); else notebook.endInput(); } }}
+                onChange={(e) => updateTyped(e.target.value)}
                 placeholder={labels.type}
                 autoComplete="off"
               />
@@ -1083,6 +1076,29 @@ export default function Speak(p: Props) {
                 />
               ))}
             </div>
+            {p.mode === "practice" && (
+              <div className="practice-tools">
+                <details className="practice-examples">
+                  <summary><Lightbulb aria-hidden="true" size={18} />{t("Try an example")}<ChevronDown aria-hidden="true" size={17} /></summary>
+                  <p>{t("Practice fills your message")}</p>
+                  <div className="example-actions">
+                    {PRACTICE.map(({ id, label, text }) => {
+                      const Icon = exampleIcon[id];
+                      return <button key={id} type="button" disabled={inputDisabled}
+                        onClick={() => {
+                          updateTyped(text[lang]);
+                          typedInput.current?.focus();
+                        }}>
+                        <Icon aria-hidden="true" size={18} />{t(label)}
+                      </button>;
+                    })}
+                  </div>
+                </details>
+                {!p.guest && <button type="button" className="text-link" onClick={() => p.setMode("real")}>
+                  {t("Exit practice")}
+                </button>}
+              </div>
+            )}
           </div>
           <section className="recent-updates">
             <div className="section-label">
@@ -1116,7 +1132,7 @@ export default function Speak(p: Props) {
                           "—"}
                       </strong>
                       <small>
-                        {row.effectiveDate} ·{" "}
+                        <time dateTime={row.effectiveDate}>{row.effectiveDate}</time> ·{" "}
                         {t(
                           row.type === "PAYMENT_RECEIVED"
                             ? "Payment received"
@@ -1146,12 +1162,13 @@ export default function Speak(p: Props) {
       {p.settings && (
         <div className="simple-settings">
           <label className="field-label">
-            {t("Your name")}
+            <span className="settings-name-label"><UserRound size={18} aria-hidden="true" /> {t("Your name")}</span>
             <input
               ref={nameRef}
               defaultValue={p.workerName}
+              autoComplete="name"
               maxLength={100}
-              onBlur={(e) => p.setWorkerName(e.target.value.trim())}
+              onChange={(e) => p.setWorkerName(e.target.value.trim())}
             />
           </label>
           <label className="preference-switch">
@@ -1202,16 +1219,11 @@ export default function Speak(p: Props) {
               disabled={busy}
               onClick={() => {
                 p.setMode(p.mode === "real" ? "practice" : "real");
-                p.setTab("speak");
               }}
             >
               {t(p.mode === "real" ? "Try practice" : "Exit practice")}
             </button>
           </div>}
-          <div className="device-note">
-            <span>{t("On this device")}</span>
-            <p>{t("Local records")}</p>
-          </div>
           {p.mode === "real" && (
             <button
               className="danger-link"
@@ -1221,6 +1233,7 @@ export default function Speak(p: Props) {
               {t("Delete all")}
             </button>
           )}
+          {error && <p className="error-note" role="alert">{error}</p>}
         </div>
       )}
       {consent !== null && (

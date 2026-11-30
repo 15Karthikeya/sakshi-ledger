@@ -154,7 +154,7 @@ export default function Welcome(p: Props) {
     </>;
   } else {
     panel = <>
-      {heading(t("Welcome to Sakshi"))}
+      {heading(t("Welcome tagline"))}
       <p>{t("Welcome description")}</p>
       <form className="access-form" noValidate onSubmit={submitPhone}>
         <label htmlFor="mobile-number">{t("Mobile number")}</label>
@@ -212,11 +212,10 @@ export default function Welcome(p: Props) {
           <ChevronDown size={16} aria-hidden="true" />
         </label>
       </header>
-      <main className="access-main">
-        <div className="access-hero">
+      <main className={`access-main${p.screen === "/" ? " access-welcome" : ""}`}>
+        {p.screen === "/" && <div className="access-hero">
           <img src="/welcome-worker.jpg" alt="" width="960" height="720" />
-          <p>{t("Welcome tagline")}</p>
-        </div>
+        </div>}
         <section className="access-card" aria-busy={p.busy}>{panel}</section>
       </main>
       <footer className="access-footer">

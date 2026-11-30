@@ -35,8 +35,10 @@ export function createSession(mode: Mode, getLang: () => Lang, workspace: Worksp
   };
 }
 
+const sampleEmployer = "Lakshmi";
+
 async function seedGuest(ledger: LedgerService) {
-  const employer = await ledger.addEmployer("Lakshmi");
+  const employer = await ledger.addEmployer(sampleEmployer);
   await ledger.commit({
     commandId: "sample-work",
     employerId: employer.id,
@@ -48,11 +50,39 @@ async function seedGuest(ledger: LedgerService) {
 
 export const PRACTICE = [
   {
-    id: "te",
-    label: "Telugu work",
-    text: "Ivala Sharma gari intlo pani chesanu, 500 baaki undi",
+    id: "work",
+    label: "Practice work",
+    text: {
+      "te-IN": `Ivala ${sampleEmployer} gari intlo 500 rupayala pani chesanu`,
+      "hi-IN": `${sampleEmployer} ji ke ghar aaj 500 rupaye ka kaam kiya`,
+      "en-IN": `I worked for ${sampleEmployer} and earned 500 rupees`,
+    },
   },
-  { id: "hi", label: "Hindi payment", text: "Sharma ji se 200 rupaye mile" },
-  { id: "q", label: "Balance", text: "Sharma ji ka kitna baaki hai?" },
-  { id: "st", label: "Statement", text: "Sharma ji ka statement" },
-];
+  {
+    id: "payment",
+    label: "Practice payment",
+    text: {
+      "te-IN": `${sampleEmployer} gari daggara nunchi 200 rupayalu icharu`,
+      "hi-IN": `${sampleEmployer} ji se 200 rupaye mile`,
+      "en-IN": `${sampleEmployer} paid me 200 rupees`,
+    },
+  },
+  {
+    id: "balance",
+    label: "Practice balance",
+    text: {
+      "te-IN": `${sampleEmployer} gari baki entha?`,
+      "hi-IN": `${sampleEmployer} ji ka kitna baaki hai?`,
+      "en-IN": `How much does ${sampleEmployer} owe me?`,
+    },
+  },
+  {
+    id: "statement",
+    label: "Practice statement",
+    text: {
+      "te-IN": `${sampleEmployer} gari statement`,
+      "hi-IN": `${sampleEmployer} ji ka statement`,
+      "en-IN": `Show me a statement for ${sampleEmployer}`,
+    },
+  },
+] as const;

@@ -35,15 +35,18 @@ export function SummaryCard({
   value,
   tone = "neutral",
   balance = false,
+  icon,
 }: {
   label: string;
   value: string;
   tone?: "neutral" | "received" | "pending";
   balance?: boolean;
+  icon?: ReactNode;
 }) {
   return (
     <div className={`summary-card ${tone}`}>
       <span>{label}</span>
+      {icon && <span className="summary-icon" aria-hidden="true">{icon}</span>}
       <strong className={balance ? "balance-display" : undefined}>
         {value}
       </strong>
