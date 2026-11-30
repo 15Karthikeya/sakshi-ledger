@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { VoiceGuard } from "./voiceGuard.js";
 import { issueVoiceSession, liveVoiceAvailable } from "./livekit.js";
+import { createAuthRouter } from "./auth.js";
 import {
   acceptRuntimeState,
   runtimeState,
@@ -103,6 +104,7 @@ app.get("/api/health", (_req, res) => {
     },
   });
 });
+app.use("/api/auth", createAuthRouter());
 app.post(
   "/api/voice-session",
   express.json({ limit: "1kb" }),
