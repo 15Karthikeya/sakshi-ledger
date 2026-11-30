@@ -6,6 +6,9 @@ import {
   ArrowUpRight,
   Volume2,
   Square,
+  FileText,
+  NotebookTabs,
+  Wallet,
 } from "lucide-react";
 import TransactionDetail from "./TransactionDetail";
 import { EmptyState } from "./primitives";
@@ -23,7 +26,7 @@ import { displayName } from "../domain/types";
 import { ui, workLabel } from "../i18n/ui";
 import { usePlayback } from "./usePlayback";
 import type { Shared } from "./shared";
-import PeriodPicker from "./PeriodPicker";
+import PeriodPicker, { type Period } from "./PeriodPicker";
 
 export default function Ledger({
   session,
@@ -34,7 +37,8 @@ export default function Ledger({
   kit,
   workerName,
   initialTransaction,
-}: Shared & { initialTransaction?: string }) {
+  onStatement,
+}: Shared & { initialTransaction?: string; onStatement: (employerId: string, period: Period) => void }) {
   const t = ui(lang),
     today = isoDate(new Date());
   const [openedTransaction, setOpenedTransaction] = useState<string | null>(
@@ -60,11 +64,11 @@ export default function Ledger({
   const [period, setPeriod] = useState({ from: "", to: today });
   const from = period.from,
     to = period.to;
-  const detailRef = useRef<HTMLSelectElement>(null);
+  const detailRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (selected) {
       document.querySelector("main")?.scrollTo(0, 0);
-      detailRef.current?.focus();
+      detailRef.current?.focus({ preventScroll: true });
     }
   }, [selected]);
   const [busy, setBusy] = useState(false);
@@ -192,21 +196,23 @@ export default function Ledger({
   const filterHeader = (
     <div className="employer-filter-grid">
       <div className="employer-summary-card">
+        <div className="ledger-balance">
+          <span>{t(selected ? "Balance" : "To collect")}</span>
+          <strong className="balance-display">
+            {selected
+              ? balanceText(summarize(txs, { employerId: selected, to }).balancePaise, lang)
+              : formatINR(lifetimeOwed)}
+          </strong>
+        </div>
+        <Wallet className="ledger-balance-icon" aria-hidden="true" size={24} />
+      </div>
+      <div className="ledger-filters">
         <label className="field-label">
           {t("Employer")}
           <select
-            ref={detailRef}
             aria-label={t("Employer")}
             value={selected ?? ""}
-            onChange={(event) => {
-              setSelected(event.target.value || null);
-              setPeriod({
-                from: event.target.value
-                  ? defaultRange(txs, event.target.value, today).from
-                  : earliestAll,
-                to: today,
-              });
-            }}
+            onChange={(event) => setSelected(event.target.value || null)}
           >
             <option value="">{t("All employers")}</option>
             {employers.map((e) => (
@@ -216,40 +222,26 @@ export default function Ledger({
             ))}
           </select>
         </label>
-        <span>{t("To collect")}</span>
-        <strong className="balance-display">
-          {selected
-            ? balanceText(
-                summarize(txs, { employerId: selected, to }).balancePaise,
-                lang,
-              )
-            : formatINR(lifetimeOwed)}
-        </strong>
+        <PeriodPicker
+          key={selected ?? "all"}
+          lang={lang}
+          earliest={selected ? defaultRange(txs, selected, today).from : earliestAll}
+          value={{
+            from: from || (selected ? defaultRange(txs, selected, today).from : earliestAll),
+            to,
+          }}
+          onChange={setPeriod}
+        />
       </div>
-      <PeriodPicker
-        key={selected ?? "all"}
-        layout="shortcuts"
-        lang={lang}
-        earliest={
-          selected ? defaultRange(txs, selected, today).from : earliestAll
-        }
-        value={{
-          from:
-            from ||
-            (selected ? defaultRange(txs, selected, today).from : earliestAll),
-          to,
-        }}
-        onChange={setPeriod}
-      />
     </div>
   );
   return (
     <section className="ledger-screen" aria-busy={busy}>
       {!selected && (
         <>
-          <div className="page-heading">
-            <h2>{t("Ledger")}</h2>
-            <p>{t("All employers")}</p>
+          <div className="page-heading dashboard-heading">
+            <span className="screen-icon"><NotebookTabs aria-hidden="true" size={22} /></span>
+            <div><h2>{t("Ledger")}</h2><p>{t("All employers")}</p></div>
           </div>
           {filterHeader}
           {employers.length > 0 && (
@@ -283,13 +275,7 @@ export default function Ledger({
                           ? "advance"
                           : "settled"
                     }
-                    onClick={() => {
-                      setPeriod({
-                        from: defaultRange(txs, e.id, today).from,
-                        to: today,
-                      });
-                      setSelected(e.id);
-                    }}
+                    onClick={() => setSelected(e.id)}
                   >
                     <span className="employer-avatar" aria-hidden="true">
                       {e.name.slice(0, 1)}
@@ -326,8 +312,6 @@ export default function Ledger({
             onClick={() => {
               playback.stop();
               setSelected(null);
-              setSearch("");
-              setPeriod({ from: "", to: today });
               const main = document.querySelector<HTMLElement>("main");
               main?.scrollTo(0, 0);
               main?.focus({ preventScroll: true });
@@ -336,6 +320,10 @@ export default function Ledger({
             <ArrowLeft aria-hidden="true" size={18} />
             {t("Back to employers")}
           </button>
+          {selectedCard && <div className="page-heading dashboard-heading">
+            <span className="screen-icon"><NotebookTabs aria-hidden="true" size={22} /></span>
+            <h2 ref={detailRef} tabIndex={-1}>{displayName(selectedCard.e)}</h2>
+          </div>}
           {filterHeader}
           {selectedCard &&
             (() => {
@@ -352,6 +340,10 @@ export default function Ledger({
                       <b>{formatINR(st.totalReceivedPaise)}</b>
                     </span>
                   </div>
+                  <button type="button" className="secondary-button employer-statement-button"
+                    onClick={() => onStatement(e.id, { from: st.from, to: st.to })}>
+                    <FileText aria-hidden="true" size={18} /> {t("View statement")}
+                  </button>
                   <div className="section-label">
                     <h3>
                       {t("Transactions")}

@@ -1,6 +1,6 @@
-import { Download, Share2, Volume2, Square, FileText } from "lucide-react";
+import { Download, Eye, Share2, Volume2, Square, FileText } from "lucide-react";
 import { EmptyState } from "./primitives";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { isoDate, shortDate, validDate } from "../domain/dates";
 import { formatINR } from "../domain/money";
 import {
@@ -39,6 +39,7 @@ export default function Statement({
   const [includeEntries, setIncludeEntries] = useState(true);
   const [showName, setShowName] = useState(true);
   const [shareError, setShareError] = useState(false);
+  const preview = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (initialEmployer) setEmpId(initialEmployer);
   }, [initialEmployer]);
@@ -85,9 +86,9 @@ export default function Statement({
     .join("\n\n");
   return (
     <section className="statement-screen">
-      <div className="page-heading no-print">
+      <div className="page-heading dashboard-heading no-print">
+        <span className="screen-icon"><FileText aria-hidden="true" size={22} /></span>
         <div>
-          <span className="eyebrow">{t("Statement preview")}</span>
           <h2>{t("Wage statement")}</h2>
           <p>{t(guest ? "Choose employer and period to preview." : "Choose employer and period, then save or share.")}</p>
         </div>
@@ -138,12 +139,15 @@ export default function Statement({
                 {t("Show my name")}
               </label>
             </details>
+            <button type="button" className="primary-button preview-action"
+              disabled={!statements.length}
+              onClick={() => {
+                preview.current?.scrollIntoView({ block: "start" });
+                preview.current?.focus({ preventScroll: true });
+              }}>
+              <Eye aria-hidden="true" size={18} /> {t("Preview statement")}
+            </button>
           </div>
-          {shareError && (
-            <p role="alert" className="error-note no-print">
-              {t("Share error")}
-            </p>
-          )}
           {statements.length > 0 && (
             <div className="preview-heading no-print">
               <span>{t("Statement preview")}</span>
@@ -177,6 +181,7 @@ export default function Statement({
           )}
           <div
             id="statement-print"
+            ref={preview}
             tabIndex={0}
             role="region"
             aria-label={t("Statement preview")}
@@ -189,9 +194,23 @@ export default function Statement({
                       <FileText aria-hidden="true" size={22} />
                       Sakshi
                     </span>
-                    <h2>{t("Wage statement")}</h2>
+                    <h3>{t("Wage statement")}</h3>
                   </div>
                   {guest && <p className="guest-statement-note">{t("Guest sample statement")}</p>}
+                  <dl className="statement-totals">
+                    <div>
+                      <dt>{t("Period earned")}</dt>
+                      <dd>{formatINR(st.totalEarnedPaise)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("Period received")}</dt>
+                      <dd>{formatINR(st.totalReceivedPaise)}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("Closing balance")}</dt>
+                      <dd>{balanceText(st.closingPaise, lang)}</dd>
+                    </div>
+                  </dl>
                   <dl className="statement-meta">
                     {showName && (
                       <div>
@@ -210,11 +229,12 @@ export default function Statement({
                       </dd>
                     </div>
                   </dl>
-                  <p className="my-3">
+                  <p className="opening-balance">
                     {t("Opening balance")}:{" "}
                     <b>{balanceText(st.openingPaise, lang)}</b>
                   </p>
-                  {includeEntries && (
+                  {includeEntries && !st.rows.length && <p className="statement-empty">{t("No entries")}</p>}
+                  {includeEntries && st.rows.length > 0 && (
                     <>
                       <ol className="statement-mobile">
                         {st.rows.map((row, i) => (
@@ -292,20 +312,6 @@ export default function Statement({
                       </div>
                     </>
                   )}
-                  <dl className="statement-totals">
-                    <div>
-                      <dt>{t("Period earned")}</dt>
-                      <dd>{formatINR(st.totalEarnedPaise)}</dd>
-                    </div>
-                    <div>
-                      <dt>{t("Period received")}</dt>
-                      <dd>{formatINR(st.totalReceivedPaise)}</dd>
-                    </div>
-                    <div className="font-bold text-lg">
-                      <dt>{t("Closing balance")}</dt>
-                      <dd>{balanceText(st.closingPaise, lang)}</dd>
-                    </div>
-                  </dl>
                   <p className="mt-4 text-sm">
                     {t("Generated on")}: {st.generatedOn}
                   </p>
@@ -314,8 +320,9 @@ export default function Statement({
               </div>
             ))}
           </div>
-          <div className="statement-download-bar no-print">
-            {" "}
+          <div className={`statement-download-bar no-print${guest ? " guest-export" : ""}`}>
+            <p className="export-hint">{t(guest ? "Sign in to export" : "Print help")}</p>
+            {shareError && <p role="alert" className="error-note">{t("Share error")}</p>}
             <div className="export-actions">
               <button
                 className="primary-button"
@@ -340,7 +347,6 @@ export default function Statement({
                 {t("Share on WhatsApp")}
               </button>
             </div>
-            <p className="export-hint">{t(guest ? "Sign in to export" : "Print help")}</p>
           </div>
         </>
       )}

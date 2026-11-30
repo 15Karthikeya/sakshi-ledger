@@ -17,7 +17,7 @@ type AuthStatus = {
 const signedOut: AuthStatus = { mode: "off", account: null, challenge: null };
 const tabKey = "sakshi.notebook";
 const accountEvent = "sakshi.account.changed";
-const paths = ["/", "/otp", "/guest", "/app", "/terms", "/privacy"] as const;
+const paths = ["/", "/otp", "/guest", "/app", "/app/settings", "/terms", "/privacy"] as const;
 type Path = (typeof paths)[number];
 const currentPath = (): Path => paths.find((path) => path === location.pathname) ?? "/";
 
@@ -71,6 +71,9 @@ export default function Access() {
   const [legacy, setLegacy] = useState(false);
   const [exitError, setExitError] = useState(false);
   const authRevision = useRef(0);
+  const settingsClosing = useRef(false);
+  const settingsOpen = path === "/app/settings";
+  const inNotebook = path === "/app" || settingsOpen;
   const account = authStatus?.account;
   const accountId = account?.id;
   const workspace = useMemo<Workspace | undefined>(
@@ -80,8 +83,11 @@ export default function Access() {
 
   const go = useCallback((next: Path, replace = false) => {
     if (window.location.pathname !== next) {
-      if (replace) history.replaceState(null, "", next);
-      else history.pushState(null, "", next);
+      const state = next === "/app/settings" && location.pathname === "/app"
+        ? { ...history.state, sakshiSettings: true }
+        : null;
+      if (replace) history.replaceState(state, "", next);
+      else history.pushState(state, "", next);
     }
     setPath(next);
     setError("");
@@ -89,6 +95,7 @@ export default function Access() {
 
   useEffect(() => {
     const pop = () => {
+      settingsClosing.current = false;
       setPath(currentPath());
       setError("");
     };
@@ -161,10 +168,10 @@ export default function Access() {
 
   useEffect(() => {
     if (checking || path === "/privacy" || path === "/terms") return;
-    if (accountId && path !== "/app") go("/app", true);
-    else if (path === "/app" && !workspace) go("/", true);
+    if (accountId && !inNotebook) go("/app", true);
+    else if (inNotebook && !workspace) go("/", true);
     else if (path === "/otp" && !authStatus?.challenge) go("/", true);
-  }, [accountId, authStatus?.challenge, checking, go, path, workspace]);
+  }, [accountId, authStatus?.challenge, checking, go, inNotebook, path, workspace]);
 
   async function action(run: () => Promise<void>) {
     authRevision.current++;
@@ -236,13 +243,27 @@ export default function Access() {
     go("/", true);
   }
 
-  if (path === "/app" && workspace && (!checking || workspace.kind !== "legacy")) {
+  function toggleSettings() {
+    if (location.pathname === "/app") {
+      go("/app/settings");
+    } else if (location.pathname === "/app/settings" && !settingsClosing.current) {
+      if (history.state?.sakshiSettings === true) {
+        settingsClosing.current = true;
+        history.back();
+      } else {
+        go("/app", true);
+      }
+    }
+  }
+
+  if (inNotebook && workspace && (!checking || workspace.kind !== "legacy")) {
     const key = workspace.kind === "account" ? accountId : workspace.kind;
     return <App key={key} workspace={workspace} lang={lang} setLang={setLang}
       onExit={() => void exit()} exiting={busy} exitError={exitError}
+      settingsOpen={settingsOpen} toggleSettings={toggleSettings}
       demoAccount={workspace.kind === "account" && authStatus?.mode === "demo"} />;
   }
-  const screen = path === "/app" ? "/" : path;
+  const screen = path === "/app" || path === "/app/settings" ? "/" : path;
   return <Welcome key={screen} screen={screen}
     lang={lang} setLang={setLang} mode={authStatus?.mode ?? "off"}
     challenge={authStatus?.challenge ?? null} phone={phone} setPhone={setPhone}

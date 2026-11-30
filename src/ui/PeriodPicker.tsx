@@ -1,6 +1,6 @@
-﻿import { CalendarDays } from "lucide-react";
-import { useEffect, useId, useState } from "react";
-import { addDays, addMonths, isoDate, validDate } from "../domain/dates";
+﻿import { CalendarDays, ChevronDown } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { addDays, addMonths, isoDate, shortDate, validDate } from "../domain/dates";
 import type { Lang } from "../domain/types";
 import { ui } from "../i18n/ui";
 export interface Period {
@@ -21,6 +21,8 @@ export default function PeriodPicker({
   layout?: "shortcuts" | "dates";
 }) {
   const rangeId = useId();
+  const disclosure = useRef<HTMLDetailsElement>(null);
+  const summary = useRef<HTMLElement>(null);
   const t = ui(lang),
     today = isoDate(new Date());
   const [draft, setDraft] = useState(value),
@@ -42,7 +44,7 @@ export default function PeriodPicker({
     ["m2", "2 months"],
     ["m12", "1 year"],
   ] as const;
-  return (
+  const filters = (
     <div className={`period-picker ${layout}`}>
       {layout === "shortcuts" && (
         <fieldset className="period-shortcuts">
@@ -109,11 +111,30 @@ export default function PeriodPicker({
       <button
         className="secondary-button period-apply"
         disabled={!valid}
-        onClick={() => onChange(draft)}
+        onClick={() => {
+          onChange(draft);
+          if (disclosure.current) disclosure.current.open = false;
+          summary.current?.focus();
+        }}
       >
         <CalendarDays aria-hidden="true" size={17} />
         {t("Apply")}
       </button>
     </div>
+  );
+  return (
+    <details className="period-disclosure" ref={disclosure}>
+      <summary ref={summary}>
+        <CalendarDays aria-hidden="true" size={18} />
+        <span>
+          <strong>{t("Filter dates")}</strong>
+          <small>{value.from === earliest && value.to === today
+            ? t("All time")
+            : `${shortDate(value.from, lang)} – ${shortDate(value.to, lang)}`}</small>
+        </span>
+        <ChevronDown aria-hidden="true" size={18} />
+      </summary>
+      {filters}
+    </details>
   );
 }
