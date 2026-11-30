@@ -127,6 +127,12 @@ describe("conversation", () => {
     const r = await s.ctl.handle("statement");
     expect(r.navigate?.employerId).toBe(s.e.id);
     expect(r.phase).toBe("CONFIRMING");
+    expect(r.localReviewId).toBeUndefined();
+    const reviewed = await s.ctl.handle("yes");
+    expect(reviewed.localReviewId).toEqual(expect.any(String));
+    expect(await s.ledger.transactions()).toHaveLength(0);
+    await s.ctl.handle("yes");
+    expect(await s.ledger.transactions()).toHaveLength(1);
   });
   it("asks for a date when kal is ambiguous and re-asks for confirmation", async () => {
     const s = await withSharma();

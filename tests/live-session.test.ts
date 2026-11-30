@@ -99,6 +99,8 @@ describe("Voice-Starter lifecycle adapted for Sakshi", () => {
     await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "response_started", turnId: "turn", responseId: "speech" }) });
     await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "response_completed", turnId: "turn", responseId: "speech", status: "completed", items: [], reviewPresentation: { id: "review", revision: 1, played: true } }) });
     expect(c.notebook).toHaveBeenLastCalledWith(expect.objectContaining({ reviewPresentation: { id: "review", revision: 1, played: false } }));
+    await rpc({ callerIdentity: "agent", payload: JSON.stringify({ action: "turn", turnId: "approve", text: "yes", heardReviewId: "local-review" }) });
+    expect(c.notebook).toHaveBeenLastCalledWith(expect.objectContaining({ heardReviewId: null }));
     voice.close();
   });
   it("prevents a pending permission result from enabling capture after leaving Speak", async () => {

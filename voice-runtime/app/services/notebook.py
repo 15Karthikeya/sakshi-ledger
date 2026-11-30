@@ -26,6 +26,12 @@ class NotebookBridge:
         self.last_activity = time.monotonic()
         self.accepted = {}
         self.pending_response = None
+        self.generating_turn = None
+        self.limited_turn = None
+        self.local_playout = None
+        self.local_playout_version = None
+        self.local_review_id = None
+        self.local_playbacks = []
         self.response_tasks = set()
         self.review_offer = None
         self.controlled_review = None
@@ -68,13 +74,14 @@ class NotebookBridge:
                 "Check the notebook on screen. No successful save is assumed.",
             ) from None
 
-    async def begin_turn(self, text, turn_id=None, created_at=None, resume=False):
+    async def begin_turn(self, text, turn_id=None, created_at=None, resume=False, *, voice_input=False, heard_review_id=None):
         if not isinstance(text, str) or not text.strip() or len(text) > 1000:
             raise ValueError("Invalid user input")
         self.turn_id = turn_id or str(uuid4())
         self.last_activity = time.monotonic()
+        playback = {"heardReviewId": heard_review_id} if voice_input else {}
         result = await self.call("turn", turnId=self.turn_id, text=text,
-                                 createdAt=(created_at or time.time()) * 1000, resume=resume)
+                                 createdAt=(created_at or time.time()) * 1000, resume=resume, **playback)
         if result.get("generate", True):
             self.pending_response = self.turn_id
         return result
@@ -124,8 +131,30 @@ def turn_context(chat_ctx, result):
     ))
 
 
-async def prepare_turn(bridge, session, text, turn_id=None, created_at=None, resume=False):
-    return await bridge.begin_turn(text, turn_id, created_at, resume)
+async def prepare_turn(bridge, session, text, turn_id=None, created_at=None, resume=False, **playback):
+    result = await bridge.begin_turn(text, turn_id, created_at, resume, **playback)
+    say_local_reply(bridge, session, result)
+    return result
+
+
+def say_local_reply(bridge, session, result):
+    if text := result.get("localSay"):
+        bridge.local_playout = session.say(text, allow_interruptions=False)
+        bridge.local_playout_version = bridge.output_version if session.output.audio_enabled else None
+        bridge.local_review_id = result.get("localReviewId")
+        bridge.local_playbacks = []
+
+
+def heard_local_review(bridge, session):
+    speech = bridge.local_playout
+    if (bridge.local_review_id and speech is not None and speech.done()
+            and not speech.interrupted and speech.exception() is None
+            and session.output.audio_enabled
+            and bridge.local_playout_version == bridge.output_version
+            and all(not event.interrupted for event in bridge.local_playbacks)
+            and any(event.playback_position > 0 for event in bridge.local_playbacks)):
+        return bridge.local_review_id
+    return None
 
 
 async def restore_history(agent, bridge):
@@ -152,6 +181,8 @@ def install_response_receipts(ctx, session, bridge):
             handle = session.current_speech
             if handle is not None and handle.id in playbacks:
                 playbacks[handle.id].append(event)
+            if handle is not None and handle is bridge.local_playout and bridge.local_review_id:
+                bridge.local_playbacks.append(event)
 
     @session.on("agent_false_interruption")
     def false_interruption(_event):
@@ -206,6 +237,7 @@ def install_response_receipts(ctx, session, bridge):
         turn_id = controlled[1] if controlled else bridge.pending_response if event.source == "generate_reply" else None
         if turn_id and not controlled:
             bridge.pending_response = None
+            bridge.generating_turn = turn_id
         output_version = bridge.output_version
         audio_enabled = session.output.audio_enabled and audio is not None
         if controlled:

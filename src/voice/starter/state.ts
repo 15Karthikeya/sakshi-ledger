@@ -77,7 +77,7 @@ export function mergeToolActivities(
   return [...previous.filter((t) => t.id !== next.id), next].slice(-30);
 }
 export type WorkerEvent =
-  | { type: "error"; message: string }
+  | { type: "error"; message: string; speechStage?: "stt_error" | "tts_error" }
   | { type: "interrupted" }
   | { type: "tool"; tool: ToolActivity }
   | { type: "result"; result: VoiceResult };
@@ -89,6 +89,7 @@ export function parseWorkerEvent(raw: string): WorkerEvent | null {
   if (v.type === "error" && v.code === "provider_unavailable")
     return {
       type: "error",
+      ...(v.message === "stt_error" || v.message === "tts_error" ? { speechStage: v.message } : {}),
       message:
         "A voice service is unavailable. Try again shortly, or reconnect if the session has ended.",
     };

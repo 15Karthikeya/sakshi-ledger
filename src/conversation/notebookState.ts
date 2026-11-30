@@ -63,6 +63,13 @@ export class NotebookState {
     return { request, kind: request.status === "uncertain" && request.committing ? "reconcile" as const
       : ["submitted", "failed"].includes(request.status) ? "retry" as const : "continue" as const };
   }
+  finishLocally(id: string) {
+    const receipt = this.receipts.get(id);
+    if (!receipt) return;
+    receipt.responseId = undefined;
+    this.setStatus(id, "completed", false);
+    this.endInput();
+  }
   failedSend(id: string) {
     const receipt = this.receipts.get(id);
     if (receipt && !["completed", "awaiting_clarification", "awaiting_authorization"].includes(receipt.status))
@@ -393,7 +400,7 @@ export class NotebookState {
       if (!d || c.draftId !== d.id || c.revision !== d.version || d.status === "saved") throw new NotebookError("Select the current unfinished draft ID and revision");
       d.status = "cancelled"; this.active = d.id; this.review = undefined;
       this.retireDraftRequests(d.id);
-      return this.answer(m.cancelled());
+      return this.answer(m.cancelled(), { cancelledDraft: true, receiptDraft: this.view() });
     }
     if (c.operation === "prepare_entry" || c.operation === "reverse_entry") {
       // An existing unfinished task MUST be revised explicitly. A new intention
@@ -558,7 +565,7 @@ export class NotebookState {
       if (d.status === "saved") throw new NotebookError("Already committed; use a reversal instead");
       d.status = "cancelled"; this.active = d.id;
       this.retireDraftRequests(d.id);
-      return this.answer(messages(this.lang()).cancelled());
+      return this.answer(messages(this.lang()).cancelled(), { cancelledDraft: true, receiptDraft: this.view() });
     }).finally(() => { this.pendingTools--; this.changed(); });
     this.queue = result.catch(() => undefined);
     return result;

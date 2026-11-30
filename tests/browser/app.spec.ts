@@ -86,6 +86,24 @@ test("worker records compound amount, rejects invalid correction, pays, reloads 
   expect(errors).toEqual([]);
 });
 
+test("terminal entries leave receipts and clearing chat preserves the ledger", async ({ page }) => {
+  await english(page);
+  await addWork(page);
+  const chat = page.locator(".chat-line");
+  await expect(chat).toHaveCount(1);
+  await expect(chat.first()).toContainText("Saved");
+  await command(page, "Sharma ji 200 mile");
+  await command(page, "cancel");
+  await expect(chat).toHaveCount(2);
+  await expect(chat.last()).toContainText("Cancelled");
+  await page.getByRole("button", { name: "Clear chat", exact: true }).click();
+  await expect(chat).toHaveCount(0);
+  await page.getByRole("button", { name: "Ledger", exact: true }).click();
+  await expect(page.locator(".ledger-card")).toContainText("550");
+  await page.getByRole("button", { name: "Statement", exact: true }).click();
+  await expect(page.locator("#statement-print")).toContainText("550");
+});
+
 test("two real tabs refresh after a write and practice remains isolated", async ({
   page,
   context,

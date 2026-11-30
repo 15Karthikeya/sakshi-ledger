@@ -31,6 +31,7 @@ export interface EngineCallbacks {
   ended: () => void;
   userStarted?: () => void;
   microphone?: (enabled: boolean) => void;
+  speechUnavailable?: (stage: "stt_error" | "tts_error") => void;
 }
 let active: VoiceSession | undefined;
 export function activeVoiceSession() {
@@ -134,11 +135,14 @@ export class VoiceSession {
         // Worker playout alone cannot establish that this browser could hear it.
         // Muting, blocked playback and output transitions invalidate that evidence.
         const response = this.responses.get(value.responseId);
-        const audible = this.outputEnabled && response?.outputGeneration === this.outputGeneration &&
+        const audible = this.outputEnabled &&
           [...this.audio].some(el => !el.paused && !el.muted && el.volume > 0 && !el.error);
-        const envelope = value.action === "response_completed" && value.reviewPresentation
-          ? { ...value, reviewPresentation: { ...value.reviewPresentation, played: value.reviewPresentation.played === true && audible } }
-          : value;
+        let envelope = value;
+        if (value.action === "response_completed" && value.reviewPresentation)
+          envelope = { ...value, reviewPresentation: { ...value.reviewPresentation,
+            played: value.reviewPresentation.played === true && audible && response?.outputGeneration === this.outputGeneration } };
+        if (value.action === "turn" && value.heardReviewId && !audible)
+          envelope = { ...value, heardReviewId: null };
         const result = JSON.stringify(await this.callbacks.notebook(envelope));
         if (this.closed) throw new RpcError(2002, "Conversation ended");
         if (value.action === "response_started") {
@@ -193,6 +197,7 @@ export class VoiceSession {
         if (!this.current(participant) || track.kind !== Track.Kind.Audio)
           return;
         const el = track.attach();
+        el.muted = !this.outputEnabled;
         el.onplaying = () => {
           const wait = this.readbackWaiter;
           if (wait && !wait.audible) {
@@ -264,7 +269,10 @@ export class VoiceSession {
           this.revision.set(event.tool.id, event.tool.revision ?? 0);
         }
         if (event?.type === "interrupted") this.callbacks.state("interrupted");
-        if (event?.type === "error") this.callbacks.state("error");
+        if (event?.type === "error") {
+          this.callbacks.state("error");
+          if (event.speechStage) this.callbacks.speechUnavailable?.(event.speechStage);
+        }
       });
       await room.connect(credentials.url, credentials.token);
       if (this.closed) return;
@@ -357,11 +365,14 @@ export class VoiceSession {
   }
   async setOutput(enabled: boolean) {
     if (enabled && !this.outputAllowed) throw new Error("Reconnect to enable spoken replies");
-    this.outputGeneration++;
+    const generation = ++this.outputGeneration;
     this.outputEnabled = false;
+    for (const element of this.audio) element.muted = true;
     await this.rpc("voice.output", JSON.stringify({ enabled }));
     if (enabled) await this.room?.startAudio();
+    if (generation !== this.outputGeneration) return;
     this.outputEnabled = enabled;
+    if (enabled) for (const element of this.audio) element.muted = false;
   }
   async readback(text: string, first?: () => void) {
     if (this.readbackWaiter) throw new Error("Readback already playing");
