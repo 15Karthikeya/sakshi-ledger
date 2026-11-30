@@ -83,7 +83,10 @@ async function main() {
       `API port ${env.PORT} is occupied. Close the previous Sakshi backend; no unrelated process will be stopped.`,
     );
   if (stopping) return;
-  api = launch(process.execPath, ["--import", "tsx", "server/index.ts"], {
+  const apiArguments = env.SAKSHI_CONTAINER === "true"
+    ? ["dist-server/server/index.js"]
+    : ["--import", "tsx", "server/index.ts"];
+  api = launch(process.execPath, apiArguments, {
     cwd: root,
     env,
     stdio: ["pipe", "inherit", "inherit", "ipc"],

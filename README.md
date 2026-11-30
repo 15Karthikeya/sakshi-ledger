@@ -169,13 +169,45 @@ realtime adapters have distinct supported model/options. See the compatibility d
 - PDF uses the existing browser print/save flow. Reversal is append-only; the
   redesign does not silently delete financial records.
 
-## Optional static/offline deployment
+## Docker Desktop: complete local application
 
-The existing Dockerfile/Compose configuration is retained only for its functional
-zero-key static notebook use case. It is not required for local development and
-is not a complete managed native-voice deployment. `npm run build` and `npm start`
-also retain the existing static-app path. No Cloud account or Docker service was
-added to the two-command local architecture.
+Docker is optional. The image contains the built frontend/API, locked Python 3.13
+voice runtime, VAD assets and pinned LiveKit 1.13.11 binary. The existing backend
+supervisor starts them, reports readiness and drains them on shutdown. No sibling
+Voice-Starter checkout, LiveKit Cloud account or separate installer is needed.
+The first image build downloads dependencies; ordinary restarts reuse the image.
+
+Start Docker Desktop in Linux-container mode. Stop the native `npm run backend`
+first: Docker needs its media ports 7880–7882. In root `.env`, set
+`LIVEKIT_ENABLED=true` and your existing STT/LLM/TTS provider keys and selections.
+Compose reads this file at runtime; it is excluded from the image build context.
+Provider keys stay server-side. With no `.env` or keys, the local notebook still
+starts and health reports advanced assistance unavailable.
+
+```powershell
+docker compose up -d --build
+docker compose logs -f sakshi
+```
+
+Open **http://localhost:3000** and grant microphone permission. Compose 2.24 or newer
+is required for the optional env file. Published ports bind only to host loopback:
+3000 (app), 7880 (signalling), 7881 TCP and 7882 UDP (media). Worker health remains
+private. LiveKit advertises loopback deliberately: this configuration supports
+testing on the Docker host, not phones, LAN access or public hosting. Microphone
+capture requires a browser secure context; localhost is supported.
+
+After editing keys, recreate with `docker compose up -d --force-recreate`.
+Stop with `docker compose down`. IndexedDB records remain in your browser and are
+separate from records at port 5173 because each origin has its own storage. Do not
+clear browser data to switch between them. `docker compose ps` checks application
+availability; `/api/health` additionally reports engine/provider configuration.
+Neither proves a successful provider inference. Provider quotas still apply.
+
+The Docker image build and container startup have now passed. `/api/health` reports
+managed media/worker ready and all three providers configured. This checks startup,
+not live model inference or browser audio networking. `npm run dev` / `npm run backend`
+remain unchanged for native local development; `npm run build` / `npm start`
+still support the standalone static/offline path.
 
 ## Verification status
 

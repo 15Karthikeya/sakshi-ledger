@@ -2,9 +2,26 @@ services:
   sakshi:
     build: .
     init: true
+    env_file:
+      - path: .env
+        required: false
+    stop_grace_period: 3m
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:7880:7880"
+      - "127.0.0.1:7881:7881"
+      - "127.0.0.1:7882:7882/udp"
     environment:
+      NODE_ENV: production
+      SAKSHI_CONTAINER: "true"
+      PORT: "3000"
+      LIVEKIT_ENABLED: "${LIVEKIT_ENABLED:-true}"
+      LIVEKIT_URL: ws://127.0.0.1:7880
+      LIVEKIT_API_KEY: "${LIVEKIT_API_KEY:-devkey}"
+      LIVEKIT_API_SECRET: "${LIVEKIT_API_SECRET:-secret}"
+      LIVEKIT_BINARY: /usr/local/bin/livekit-server
+      VOICE_WORKER_PORT: "8788"
+      AGENT_NAME: sakshi-voice
       VOICE_IP_PER_MINUTE: "${VOICE_IP_PER_MINUTE:-40}"
       VOICE_GLOBAL_PER_MINUTE: "${VOICE_GLOBAL_PER_MINUTE:-200}"
       VOICE_DAILY_REQUESTS: "${VOICE_DAILY_REQUESTS:-1000}"

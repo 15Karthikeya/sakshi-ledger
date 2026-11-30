@@ -117,7 +117,7 @@ export function mediaConfig(env) {
   // JSON is valid YAML. Quoting prevents credentials/config values becoming YAML syntax.
   const config = {
     port,
-    bind_addresses: ["127.0.0.1"],
+    bind_addresses: [env.SAKSHI_CONTAINER === "true" ? "0.0.0.0" : "127.0.0.1"],
     keys: { [env.LIVEKIT_API_KEY]: env.LIVEKIT_API_SECRET },
     rtc: {
       node_ip: "127.0.0.1",
