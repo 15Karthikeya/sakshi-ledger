@@ -171,6 +171,19 @@ realtime adapters have distinct supported model/options. See the compatibility d
 
 ## Docker Desktop: complete local application
 
+For a no-key prototype check, start with `docker compose up --build` from a
+fresh clone. Open **http://localhost:3000**, enter as a guest, and type
+“I earned 500 from Sharma.” Follow the employer prompt if needed, review the
+entry, then save. Ask “How much is pending from Sharma?” and open Statement.
+Clear chat removes the displayed conversation; the saved entry stays in the
+notebook. Guest changes are for practice.
+
+When live voice is configured and the language model returns a rate limit,
+Sakshi can keep the microphone and speech service connected while the local
+parser handles a supported request. Use a clear “yes” after the review.
+Existing or uncertain cloud writes are checked before fallback. If speech
+services are unavailable, use browser voice where available or type.
+
 Docker is optional. The image contains the built frontend/API, locked Python 3.13
 voice runtime, VAD assets and pinned LiveKit 1.13.11 binary. The existing backend
 supervisor starts them, reports readiness and drains them on shutdown. No sibling

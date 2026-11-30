@@ -128,6 +128,22 @@ def test_actual_user_turn_reaches_native_model_without_local_consumption():
     asyncio.run(check())
 
 
+def test_local_turn_schedules_speech_without_model_generation():
+    async def check():
+        bridge = SimpleNamespace(
+            begin_turn=AsyncMock(return_value={"generate": False, "localSay": "Review this entry."}),
+            output_version=1,
+        )
+        session = SimpleNamespace(say=Mock(), output=SimpleNamespace(audio_enabled=True))
+        result = await prepare_turn(bridge, session, "I earned 500 from Sharma", "turn-1")
+        assert result["generate"] is False
+        session.say.assert_called_once_with("Review this entry.", allow_interruptions=False)
+        assert bridge.local_playout is session.say.return_value
+        assert bridge.local_playout_version == 1
+
+    asyncio.run(check())
+
+
 def test_native_executor_enforces_tool_allowlist_and_validates_outputs():
     async def check():
         bridge = SimpleNamespace(

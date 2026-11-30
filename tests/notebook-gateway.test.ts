@@ -36,6 +36,43 @@ async function authorize(a: ReturnType<typeof make>, text = "yes", turnId = "app
     revision: offered.draft.version, reviewId: offered.reviewId, evidence: text, decision: "approve" }, crypto.randomUUID(), turnId) as Promise<any>;
 }
 describe("native notebook tool integration", () => {
+  it("keeps a rate-limited voice entry and its confirmation in the local pipeline", async () => {
+    const a = make();
+    await a.ledger.addEmployer("Sharma");
+    await turn(a.gateway, "I earned 500 from Sharma");
+    const fallback = { action: "model_limited", turnId: "t1" };
+    expect(await a.gateway.handle(fallback)).toMatchObject({ generate: false, localSay: expect.any(String) });
+    expect(a.replies.at(-1)).toMatchObject({ phase: "CONFIRMING", draft: { date: a.ledger.today() } });
+    expect(await a.gateway.handle(fallback)).toEqual({ generate: false });
+    expect(await a.ledger.transactions()).toHaveLength(0);
+    await a.gateway.handle({ action: "turn", turnId: "too-early", text: "yes", reviewHeard: false });
+    expect(await a.ledger.transactions()).toHaveLength(0);
+    expect(a.replies.at(-1)).toMatchObject({ phase: "CONFIRMING" });
+    await turn(a.gateway, "yes", "t2");
+    await turn(a.gateway, "yes", "t2");
+    expect(await a.ledger.transactions()).toMatchObject([{ amountPaise: 50000, effectiveDate: a.ledger.today() }]);
+  });
+
+  it("does not reinterpret an approval after the cloud ledger write", async () => {
+    const a = make();
+    await turn(a.gateway, "I earned 500 from Sharma");
+    await command(a.gateway, { operation: "prepare_entry", employerName: "Sharma", earned: "500" });
+    await review(a);
+    await authorize(a, "yes", "t2");
+    expect(await a.gateway.handle({ action: "model_limited", turnId: "t2" })).toEqual({ generate: false });
+    expect(await a.ledger.transactions()).toHaveLength(1);
+    expect(a.ctl.online.recoveryAction(true)).toBeUndefined();
+  });
+  it("honors a standalone yes when the model is rate-limited on a presented cloud review", async () => {
+    const a = make();
+    await turn(a.gateway, "I earned 500 from Sharma");
+    await command(a.gateway, { operation: "prepare_entry", employerName: "Sharma", earned: "500" });
+    await review(a);
+    await turn(a.gateway, "Yes.", "t2");
+    await a.gateway.handle({ action: "model_limited", turnId: "t2" });
+    expect(await a.ledger.transactions()).toHaveLength(1);
+    expect(a.replies.at(-1)?.saved).toHaveLength(1);
+  });
   it("prepares without writing and saves only a later user's scoped approval", async () => {
     const a = make();
     await turn(a.gateway, "I earned 500.25 at Nirmala's");
@@ -45,10 +82,17 @@ describe("native notebook tool integration", () => {
       earned: "500.25",
     });
     expect(await a.ledger.transactions()).toHaveLength(0);
+    expect(a.replies.at(-1)).toMatchObject({
+      phase: "CONFIRMING",
+      draft: { date: a.ledger.today() },
+    });
     await review(a);
     const saved = await authorize(a, "yes", "t2");
     expect(saved.reply.saved).toBe(true);
-    expect((await a.ledger.transactions())[0].amountPaise).toBe(50025);
+    expect((await a.ledger.transactions())[0]).toMatchObject({
+      amountPaise: 50025,
+      effectiveDate: a.ledger.today(),
+    });
     await turn(a.gateway, "yes", "t2");
     expect(await a.ledger.transactions()).toHaveLength(1);
   });
