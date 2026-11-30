@@ -82,7 +82,7 @@ def test_controlled_review_requires_real_native_playout(enabled, interrupted, mu
         review = {"id": "review", "revision": 2, "status": "prepared"}
         bridge = SimpleNamespace(pending_response=None, response_tasks=set(), call=AsyncMock(),
             controlled_review=None, output_version=0, turn_id="turn", closed=False, review_segments=set(),
-            review_offer=("call", "turn", review, "Authoritative financial review"))
+            review_offer=("call", "turn", review, "Authoritative financial review"), local_playout=None)
         handle = Handle("controlled", "Authoritative financial review")
         session = SimpleNamespace(on=lambda name: lambda fn: events.update({name: fn}),
             output=SimpleNamespace(transcription=None, audio=audio, audio_enabled=enabled),

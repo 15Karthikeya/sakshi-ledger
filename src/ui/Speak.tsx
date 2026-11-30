@@ -859,7 +859,8 @@ export default function Speak(p: Props) {
   const inputDisabled = sending || (busy && !live);
   const online = onlineUsed && !offlineMode && !localVoice;
   const draftActions = online ? notebook.actions() : {
-    canSave: reply?.phase === "CONFIRMING", canCancel: reply?.phase === "CONFIRMING", canReview: false, pending: busy,
+    canSave: reply?.phase === "CONFIRMING" && !!reply.localReviewId,
+    canCancel: reply?.phase === "CONFIRMING", canReview: false, pending: busy,
   };
   const displayState = error ? "error" : live && engineState === "reconnecting" ? "reconnecting"
     : live && engineState === "interrupted" ? "interrupted" : speaking ? "speaking" : busy ? "thinking"

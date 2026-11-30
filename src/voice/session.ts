@@ -135,11 +135,14 @@ export class VoiceSession {
         // Worker playout alone cannot establish that this browser could hear it.
         // Muting, blocked playback and output transitions invalidate that evidence.
         const response = this.responses.get(value.responseId);
-        const audible = this.outputEnabled && response?.outputGeneration === this.outputGeneration &&
+        const audible = this.outputEnabled &&
           [...this.audio].some(el => !el.paused && !el.muted && el.volume > 0 && !el.error);
-        const envelope = value.action === "response_completed" && value.reviewPresentation
-          ? { ...value, reviewPresentation: { ...value.reviewPresentation, played: value.reviewPresentation.played === true && audible } }
-          : value;
+        let envelope = value;
+        if (value.action === "response_completed" && value.reviewPresentation)
+          envelope = { ...value, reviewPresentation: { ...value.reviewPresentation,
+            played: value.reviewPresentation.played === true && audible && response?.outputGeneration === this.outputGeneration } };
+        if (value.action === "turn" && value.heardReviewId && !audible)
+          envelope = { ...value, heardReviewId: null };
         const result = JSON.stringify(await this.callbacks.notebook(envelope));
         if (this.closed) throw new RpcError(2002, "Conversation ended");
         if (value.action === "response_started") {

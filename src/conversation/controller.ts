@@ -80,6 +80,7 @@ export interface DraftView {
 }
 export interface Reply {
   turnId?: string;
+  localReviewId?: string;
   cancelledDraft?: boolean;
   receiptDraft?: DraftView;
   actions?: import("./lifecycle").DraftActions;
@@ -128,6 +129,7 @@ export class ConversationController {
   private lastSay = "";
   private lastQuery?: LedgerQuery;
   private confirmationOfferedAt = 0;
+  private localReviewId?: string;
   private time() {
     return (this.d.now?.() ?? new Date()).getTime();
   }
@@ -167,13 +169,21 @@ export class ConversationController {
   }
   private reviewDraft(): Reply | null {
     if (!this.draft) return null;
-    const m = this.m(),
-      p = this.pending;
-    this.phase = p ? "CLARIFYING" : "CONFIRMING";
-    this.confirmationOfferedAt = this.time();
-    if (!p)
-      return this.reply(this.correctionReadback() + m.confirm(this.facts()));
+    const p = this.pending;
+    if (!p) return this.offerFinancialReview();
+    this.localReviewId = undefined;
+    this.phase = "CLARIFYING";
+    if (p.type === "ADD_EMPLOYER") return this.offerLocalReview(this.pendingPrompt(p));
     return this.reply(this.pendingPrompt(p));
+  }
+  private offerLocalReview(say: string): Reply {
+    this.localReviewId = crypto.randomUUID();
+    return this.reply(say, { localReviewId: this.localReviewId });
+  }
+  private offerFinancialReview(): Reply {
+    this.phase = "CONFIRMING";
+    this.confirmationOfferedAt = this.time();
+    return this.offerLocalReview(this.correctionReadback() + this.m().confirm(this.facts()));
   }
   private pendingPrompt(p: Pending): string {
     const m = this.m(),
@@ -212,6 +222,7 @@ export class ConversationController {
     const receiptDraft = this.view();
     this.draft = null;
     this.pending = null;
+    this.localReviewId = undefined;
     this.phase = "IDLE";
     return this.reply(say, { cancelledDraft, receiptDraft });
   }
@@ -244,6 +255,7 @@ export class ConversationController {
     if (this.draft) {
       this.pending = { type: "WHAT_CHANGE" };
       this.confirmationOfferedAt = 0;
+      this.localReviewId = undefined;
       this.phase = "CLARIFYING";
     }
   }
@@ -251,7 +263,7 @@ export class ConversationController {
   async handle(
     text: string,
     signal?: AbortSignal,
-    reviewHeard?: boolean,
+    localApproval?: { heardReviewId?: string | null },
   ): Promise<Reply> {
     if (this.busy)
       return {
@@ -262,13 +274,21 @@ export class ConversationController {
       };
     this.busy = true;
     this.phase = "PROCESSING";
+    // Approval belongs to the immediately preceding review, not any earlier draft
+    // or to the last thing the assistant happened to say.
+    const offeredReviewId = this.localReviewId;
+    this.localReviewId = undefined;
     try {
       const employers = await this.d.ledger.employers();
       const context = this.context(employers, signal);
       const parsed = await this.d.resolver.resolve(text, context);
       signal?.throwIfAborted();
-      if (reviewHeard !== undefined && this.draft && parsed.intent === "CONFIRM" &&
-          (!reviewHeard || !isStandaloneApproval(text))) {
+      const confirming = parsed.intent === "CONFIRM" ||
+        (this.pending?.type === "ADD_EMPLOYER" && parsed.yes && !parsed.no);
+      if (!confirming) this.confirmationOfferedAt = 0;
+      if (localApproval && this.draft && confirming &&
+          (!offeredReviewId || !isStandaloneApproval(text) ||
+            (localApproval.heardReviewId !== undefined && localApproval.heardReviewId !== offeredReviewId))) {
         // Re-present the pending question or review before honoring a spoken yes.
         return this.reviewDraft() ?? this.reply(this.m().unknown());
       }
@@ -356,7 +376,7 @@ export class ConversationController {
     if (d.earnedPaise === undefined && d.neutralPaise === undefined)
       return this.cancel(m.negated());
     const review = await this.advance();
-    return this.reply(`${m.negated()} ${review.say}`);
+    return this.reply(`${m.negated()} ${review.say}`, { localReviewId: review.localReviewId });
   }
 
   // ---------- new command ----------
@@ -412,7 +432,7 @@ export class ConversationController {
     if (res.status === "unknown") {
       this.pending = { type: "ADD_EMPLOYER", name: res.name };
       this.phase = "CLARIFYING";
-      return this.reply(m.askAdd(res.name));
+      return this.offerLocalReview(m.askAdd(res.name));
     }
     if (res.status === "ambiguous") {
       this.pending = { type: "PICK_EMPLOYER", candidates: res.candidates };
@@ -454,9 +474,7 @@ export class ConversationController {
       this.phase = "CLARIFYING";
       return this.reply(this.askDate());
     }
-    this.phase = "CONFIRMING";
-    this.confirmationOfferedAt = this.time();
-    return this.reply(this.correctionReadback() + m.confirm(this.facts()));
+    return this.offerFinancialReview();
   }
 
   private facts(): DraftFacts {
@@ -480,6 +498,7 @@ export class ConversationController {
     if (p.intent === "CANCEL") return this.cancel();
     if (p.intent === "REPEAT") {
       this.phase = "CLARIFYING";
+      if (pend.type === "ADD_EMPLOYER") return this.offerLocalReview(this.pendingPrompt(pend));
       return this.reply(this.pendingPrompt(pend));
     }
     if (p.extraAmounts) {
@@ -496,7 +515,7 @@ export class ConversationController {
           this.pending = { type: "EMPLOYER_NAME" };
           return this.reply(m.askEmployer());
         }
-        return this.reply(m.askAdd(pend.name));
+        return this.offerLocalReview(m.askAdd(pend.name));
       case "PICK_EMPLOYER": {
         const e = pickCandidate(raw, pend.candidates);
         if (e) {
@@ -592,9 +611,7 @@ export class ConversationController {
       case "CANCEL":
         return this.cancel();
       case "REPEAT":
-        return this.reply(
-          this.correctionReadback() + this.m().confirm(this.facts()),
-        );
+        return this.offerFinancialReview();
       case "CORRECT":
       case "CLARIFY":
         return this.applyCorrection(p);

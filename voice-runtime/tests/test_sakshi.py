@@ -14,7 +14,7 @@ from app.config.validation import ConfigurationError
 from app.main import language_settings
 from app.providers.factory import create_stt, create_tts
 from app.providers.pipeline import create_session
-from app.services.notebook import NotebookBridge, prepare_turn
+from app.services.notebook import NotebookBridge, heard_local_review, prepare_turn, say_local_reply
 from app.tools.base import ToolFailure
 from app.tools.notebook import Command
 
@@ -131,15 +131,28 @@ def test_actual_user_turn_reaches_native_model_without_local_consumption():
 def test_local_turn_schedules_speech_without_model_generation():
     async def check():
         bridge = SimpleNamespace(
-            begin_turn=AsyncMock(return_value={"generate": False, "localSay": "Review this entry."}),
+            begin_turn=AsyncMock(return_value={
+                "generate": False, "localSay": "Review this entry.", "localReviewId": "review-1"
+            }),
             output_version=1,
         )
-        session = SimpleNamespace(say=Mock(), output=SimpleNamespace(audio_enabled=True))
+        speech = SimpleNamespace(done=Mock(return_value=True), interrupted=False, exception=Mock(return_value=None))
+        session = SimpleNamespace(say=Mock(return_value=speech), output=SimpleNamespace(audio_enabled=True))
         result = await prepare_turn(bridge, session, "I earned 500 from Sharma", "turn-1")
         assert result["generate"] is False
         session.say.assert_called_once_with("Review this entry.", allow_interruptions=False)
         assert bridge.local_playout is session.say.return_value
         assert bridge.local_playout_version == 1
+        assert heard_local_review(bridge, session) is None
+        bridge.local_playbacks.append(SimpleNamespace(interrupted=False, playback_position=1))
+        assert heard_local_review(bridge, session) == "review-1"
+        speech.interrupted = True
+        assert heard_local_review(bridge, session) is None
+        speech.interrupted = False
+        bridge.output_version += 1
+        assert heard_local_review(bridge, session) is None
+        say_local_reply(bridge, session, {"localSay": "The balance is ₹0."})
+        assert heard_local_review(bridge, session) is None
 
     asyncio.run(check())
 

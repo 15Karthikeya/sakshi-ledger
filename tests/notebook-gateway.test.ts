@@ -45,12 +45,56 @@ describe("native notebook tool integration", () => {
     expect(a.replies.at(-1)).toMatchObject({ phase: "CONFIRMING", draft: { date: a.ledger.today() } });
     expect(await a.gateway.handle(fallback)).toEqual({ generate: false });
     expect(await a.ledger.transactions()).toHaveLength(0);
-    await a.gateway.handle({ action: "turn", turnId: "too-early", text: "yes", reviewHeard: false });
+    await a.gateway.handle({ action: "turn", turnId: "too-early", text: "yes", heardReviewId: null });
     expect(await a.ledger.transactions()).toHaveLength(0);
     expect(a.replies.at(-1)).toMatchObject({ phase: "CONFIRMING" });
     await turn(a.gateway, "yes", "t2");
     await turn(a.gateway, "yes", "t2");
     expect(await a.ledger.transactions()).toMatchObject([{ amountPaise: 50000, effectiveDate: a.ledger.today() }]);
+  });
+
+  it.each([
+    ["How much is pending from Sharma?", null],
+    ["How much is pending from Sharma?", undefined],
+    ["statement", null],
+  ])("requires a new review after the intervening request %s (playback %s)", async (text, playback) => {
+    const a = make();
+    await a.ledger.addEmployer("Sharma");
+    await turn(a.gateway, "I earned 500 from Sharma");
+    await a.gateway.handle({ action: "model_limited", turnId: "t1" });
+    const oldReview = a.replies.at(-1).localReviewId;
+    expect(oldReview).toEqual(expect.any(String));
+    expect(await a.gateway.handle({ action: "turn", turnId: "intervening", text, heardReviewId: oldReview }))
+      .toMatchObject({ generate: false, localReviewId: undefined });
+
+    const answer = (id: string, heardReviewId: string | null | undefined) =>
+      a.gateway.handle({ action: "turn", turnId: id, text: "Yes.", heardReviewId });
+    await answer("after-query", playback);
+    expect(await a.ledger.transactions()).toHaveLength(0);
+    expect(a.replies.at(-1)).toMatchObject({ phase: "CONFIRMING", draft: { earnedPaise: 50000 } });
+    expect(a.replies.at(-1).localReviewId).not.toBe(oldReview);
+
+    await answer("stale-playback", oldReview);
+    expect(await a.ledger.transactions()).toHaveLength(0);
+    const freshReview = a.replies.at(-1).localReviewId;
+    expect(freshReview).toEqual(expect.any(String));
+    await answer("approval", freshReview);
+    await answer("approval", freshReview);
+    expect(await a.ledger.transactions()).toMatchObject([{ amountPaise: 50000 }]);
+  });
+
+  it("uses a separate local review to add the employer and then save the entry", async () => {
+    const a = make();
+    await turn(a.gateway, "I earned 500 from Sharma");
+    await a.gateway.handle({ action: "model_limited", turnId: "t1" });
+    expect(a.replies.at(-1)).toMatchObject({ phase: "CLARIFYING", localReviewId: expect.any(String) });
+    const employerReview = a.replies.at(-1).localReviewId;
+    await a.gateway.handle({ action: "turn", turnId: "employer", text: "yes", heardReviewId: employerReview });
+    const financialReview = a.replies.at(-1).localReviewId;
+    expect(financialReview).not.toBe(employerReview);
+    expect(await a.ledger.transactions()).toHaveLength(0);
+    await a.gateway.handle({ action: "turn", turnId: "save", text: "yes", heardReviewId: financialReview });
+    expect(await a.ledger.transactions()).toMatchObject([{ amountPaise: 50000 }]);
   });
 
   it("does not reinterpret an approval after the cloud ledger write", async () => {

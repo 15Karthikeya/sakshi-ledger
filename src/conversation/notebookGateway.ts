@@ -3,6 +3,8 @@ import { NotebookError } from "./notebookState";
 import { validateCommand } from "./commands";
 import { isStandaloneApproval } from "../nlu/text";
 
+type LocalReply = { generate: false; localSay?: string; localReviewId?: string };
+
 /** Capability-scoped bridge to the device's one financial executor.
  * SDK user turns and model tool proposals use different message types. A model
  * command cannot manufacture a confirmation by supplying raw text or intent.
@@ -12,7 +14,7 @@ export class NotebookGateway {
   private turn?: string;
   private generation = 0;
   private local = false;
-  private localReplies = new Map<string, { text: string; result: Promise<{ generate: false; localSay?: string }> }>();
+  private localReplies = new Map<string, { text: string; result: Promise<LocalReply> }>();
   private cancellation = new AbortController();
   private calls = new Map<
     string,
@@ -55,7 +57,7 @@ export class NotebookGateway {
       input_released: ["action", "turnId", "responseId"],
       response_completed: ["action", "turnId", "responseId", "status", "items", "reviewPresentation"],
       invalidate: ["action"],
-      turn: ["action", "turnId", "text", "createdAt", "resume", "reviewHeard"],
+      turn: ["action", "turnId", "text", "createdAt", "resume", "heardReviewId"],
       model_limited: ["action", "turnId"],
       command: ["action", "turnId", "callId", "command"],
     };
@@ -200,11 +202,14 @@ export class NotebookGateway {
       if (typeof v.text !== "string" || !v.text.trim() || v.text.length > 1000)
         throw new Error("Invalid input");
       if (v.resume !== undefined && typeof v.resume !== "boolean") throw new Error("Invalid resume option");
-      if (v.reviewHeard !== undefined && typeof v.reviewHeard !== "boolean") throw new Error("Invalid review playback");
+      const heardReviewId = v.heardReviewId;
+      if (heardReviewId !== undefined && heardReviewId !== null &&
+          (typeof heardReviewId !== "string" || !/^[\w-]{1,100}$/.test(heardReviewId)))
+        throw new Error("Invalid review playback");
       const previous = this.turns.get(v.turnId);
       if (this.local) {
         if (previous && previous.text !== v.text) throw new Error("Conflicting turn");
-        return this.localTurn(v.turnId, v.text, v.reviewHeard !== false);
+        return this.localTurn(v.turnId, v.text, heardReviewId);
       }
       if (previous) {
         if (previous.text !== v.text) throw new Error("Conflicting turn");
@@ -278,18 +283,19 @@ export class NotebookGateway {
     return result;
   }
 
-  private localTurn(id: string, text: string, reviewHeard = true) {
+  private localTurn(id: string, text: string, heardReviewId?: string | null) {
     const existing = this.localReplies.get(id);
     if (existing) {
       if (existing.text !== text) throw new Error("Conflicting turn");
       return existing.result.then(() => ({ generate: false as const }));
     }
-    const result = (async () => {
+    const result = (async (): Promise<LocalReply> => {
       this.heard(id, text);
-      const reply = await this.controller.handle(text, this.cancellation.signal, reviewHeard);
+      const reply = await this.controller.handle(text, this.cancellation.signal, { heardReviewId });
       this.controller.online.finishLocally(id);
       if (!this.closed) await this.replied({ ...reply, turnId: id }, true);
-      return { generate: false as const, localSay: this.closed ? undefined : reply.say };
+      if (this.closed) return { generate: false };
+      return { generate: false, localSay: reply.say, localReviewId: reply.localReviewId };
     })();
     if (this.localReplies.size >= 256) this.localReplies.delete(this.localReplies.keys().next().value!);
     this.localReplies.set(id, { text, result });

@@ -22,6 +22,7 @@ from app.providers.pipeline import create_session
 from app.providers.registry import ProviderError, registry
 from app.services.notebook import (
     NotebookBridge,
+    heard_local_review,
     install_notebook_rpc,
     install_response_receipts,
     prepare_turn,
@@ -52,12 +53,10 @@ class SakshiAgent(MainAgent):
             speech = self.bridge.local_playout
             if speech is not None and not speech.done():
                 raise StopResponse()
-            playback = {} if speech is None else {"review_heard": (
-                not speech.interrupted and speech.exception() is None
-                and self.session.output.audio_enabled
-                and self.bridge.local_playout_version == self.bridge.output_version
-            )}
-            result = await prepare_turn(self.bridge, self.session, text, new_message.id, new_message.created_at, **playback)
+            result = await prepare_turn(
+                self.bridge, self.session, text, new_message.id, new_message.created_at,
+                voice_input=True, heard_review_id=heard_local_review(self.bridge, self.session),
+            )
             if result.get("generate") is False:
                 raise StopResponse()
             turn_context(turn_ctx, result)
