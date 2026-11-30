@@ -58,16 +58,17 @@ class SakshiAgent(MainAgent):
     async def llm_node(self, chat_ctx, tools, model_settings):
         options = self.voice_config.observability
         token_limit = options.tokens_per_minute(self.voice_config.llm.provider)
+        context_limit = options.context_tokens(self.voice_config.llm.provider)
         turn = self.bridge.turn_id
         turn_tag = hashlib.sha256(str(turn).encode()).hexdigest()[:12]
         self.llm_calls.setdefault(turn, 0)
         started = time.monotonic()
         reservation_context = None
         quota = None
-        tokens = options.llm_context_tokens
+        tokens = context_limit
         try:
             quota = provider_budget(self.voice_config.llm)
-            work, tokens = working_context(chat_ctx, tools, options.llm_context_tokens,
+            work, tokens = working_context(chat_ctx, tools, context_limit,
                                            options.llm_completion_tokens)
             available = quota.available(token_limit)
             if tokens > available:

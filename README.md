@@ -502,3 +502,23 @@ provider inference was run for this integration.
 References: [LiveKit Sarvam plugin](https://docs.livekit.io/agents/models/llm/sarvam/),
 [Sarvam model capabilities](https://docs.sarvam.ai/api/token-factory/models/sarvam-105b),
 [Sarvam V1 API](https://docs.sarvam.ai/api-reference/chat/chat-completions-v1).
+
+The final conversational update preserves extracted clarification facts in one
+unfinished draft. Generic `amount` is stored as `unclassifiedPaise` and cannot be
+reviewed/saved until the model supplies `earned` or `received`. Clarification tool
+requests can carry the known employer, amount, date and description; answers merge
+into the existing identity/revision rather than restarting extraction. Work
+description remains optional and unspecified dates use the notebook's local date.
+Verified save receipts now include the current employer balance and localized
+readback from deterministic ledger data. Terminal delivery still requires explicit
+`finalResponse=true` and no unfinished intentions; financial authorization is unchanged.
+
+`SARVAM_LLM_CONTEXT_TOKENS=12000` independently controls Sarvam's working context,
+including instructions, schemas, history and completion reserve (maximum 32000).
+Groq's `LLM_CONTEXT_TOKENS=4000` and existing token-rate settings are unchanged.
+Active facts remain in the fresh structured notebook snapshot during history
+trimming; raw history and model interpretation remain bounded, not unlimited.
+This update passed TypeScript compilation, Python syntax checks and two focused
+local regression cases. No extensive suites, browser tests, live inference or
+Docker builds were run. Use the native startup commands above for updated source;
+an existing Docker image needs a later manual rebuild to include this update.

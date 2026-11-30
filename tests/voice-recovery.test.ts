@@ -11,6 +11,37 @@ function conversation() {
 }
 
 describe("native recovery and verified financial delivery", () => {
+  it("preserves unclassified clarification facts and resolves the same draft before review", async () => {
+    const a = conversation();
+    await a.turn("unclear", "Rahul, 800 yesterday");
+    const incomplete = await a.command("unclear", { operation: "request_clarification", employerName: "Rahul",
+      amount: "800", date: "2026-11-27", uncertainty: "kind" });
+    expect(incomplete.reply.draft).toMatchObject({ employerName: "Rahul", unclassifiedPaise: 80000, status: "incomplete" });
+    expect(incomplete.reply.reviewId).toBeUndefined();
+    expect(a.ctl.online.actions().canSave).toBe(false);
+    await a.turn("answer", "That was work I did");
+    const complete = await a.command("answer", { operation: "revise_entry", draftId: incomplete.reply.draft.id,
+      revision: incomplete.reply.draft.version, earned: "800" });
+    expect(complete.reply.draft).toMatchObject({ id: incomplete.reply.draft.id, earnedPaise: 80000, date: "2026-11-27", status: "review" });
+    expect(complete.reply.draft.unclassifiedPaise).toBeUndefined();
+    expect(complete.reply.missing).toEqual([]);
+    expect(await a.ledger.transactions()).toHaveLength(0);
+  });
+
+  it("returns the verified current balance after an approved payment", async () => {
+    const a = conversation();
+    const employer = await a.ledger.addEmployer("Rahul");
+    await a.ledger.commit({ commandId: "prior-work", employerId: employer.id, earnedPaise: 80000, date: a.ledger.today() });
+    await a.turn("payment", "Received 300 from Rahul");
+    const prepared = await a.command("payment", { operation: "prepare_entry", employerId: employer.id, received: "300" });
+    a.ctl.online.presentReview(prepared.reply.reviewId);
+    await a.turn("approve", "yes");
+    const saved = await a.command("approve", { operation: "respond_to_review", draftId: prepared.reply.draft.id,
+      revision: prepared.reply.draft.version, reviewId: prepared.reply.reviewId, decision: "approve", evidence: "yes", finalResponse: true });
+    expect(saved.delivery).toBe("terminal");
+    expect(saved.reply.balances).toMatchObject([{ employerId: employer.id, balancePaise: 50000 }]);
+    expect(saved.reply.say).toContain("500");
+  });
   it.each([undefined, false, true])("respects finalResponse=%s on a verified save", async (finalResponse) => {
     const a = conversation();
     await a.turn("earning", "I earned 8000 from Rahul");

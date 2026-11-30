@@ -102,7 +102,7 @@ const properties = {
   },
   work: {
     type: "string",
-    description: "Short work description supported by the user's words.",
+    description: "Optional work description supported by the user's words; never required for saving.",
   },
   week: { type: "boolean", description: "True for a this-week balance query." },
   uncertainty: {
@@ -200,7 +200,7 @@ export function validateCommand(value: unknown): Command {
   if ((command.dailyRate === undefined) !== (command.workDays === undefined) || (command.dailyRate !== undefined && command.earned !== undefined))
     throw new Error("Provide a daily rate and number of days together, without a guessed total");
   if (["earnedDate", "receivedDate", "dailyRate", "workDays", "deferReview"].some(key => command[key] !== undefined) &&
-      !["prepare_entry", "revise_entry"].includes(command.operation as string)) throw new Error("Entry fields require an entry proposal");
+      !["prepare_entry", "revise_entry", "request_clarification"].includes(command.operation as string)) throw new Error("Entry fields require an entry proposal");
   for (const field of ["date", "earnedDate", "receivedDate"]) if (command[field]) {
     const date = command[field] as string;
     if (

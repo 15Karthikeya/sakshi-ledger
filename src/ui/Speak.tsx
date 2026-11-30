@@ -1125,6 +1125,9 @@ export default function Speak(p: Props) {
                     <p>{d.original.employerName} · {d.original.date} · <b>{formatINR(d.original.amountPaise)}</b></p>
                     <small>{d.original.id}</small>
                   </div>}
+                  {d.unclassifiedPaise !== undefined && <p data-review-fact="amount">
+                    {t("Amount")}: <strong>{formatINR(d.unclassifiedPaise)}</strong>
+                  </p>}
                   {d.earnedPaise !== undefined && (
                     <p data-review-fact="earned">
                       {t("Earned")}: <b>{formatINR(d.earnedPaise)}</b>{" "}

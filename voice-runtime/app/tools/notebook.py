@@ -54,13 +54,14 @@ class Command(Schema):
         default=None, pattern=r"^(?:0|[1-9]\d{0,12})(?:\.\d{1,2})?$"
     )
     amount: str | None = Field(
-        default=None, pattern=r"^(?:0|[1-9]\d{0,12})(?:\.\d{1,2})?$"
+        default=None, pattern=r"^(?:0|[1-9]\d{0,12})(?:\.\d{1,2})?$",
+        description="Only genuinely unclassified money. Stored safely in an incomplete draft; resolve with earned or received on revise_entry. Work performed for an amount ordinarily uses earned."
     )
     date: str | None = Field(
         default=None, pattern=r"^\d{4}-\d{2}-\d{2}$",
         description="Omit for an undated new entry (defaults to local today) or to keep an existing draft date.",
     )
-    work: str | None = Field(default=None, min_length=1, max_length=160)
+    work: str | None = Field(default=None, min_length=1, max_length=160, description="Optional description. Never ask for it to complete a financial entry.")
     week: bool | None = None
     metric: Literal["balance", "received", "earned"] | None = None
     from_: str | None = Field(

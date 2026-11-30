@@ -2,7 +2,7 @@ import type { ReviewStatus, ReviewView, TurnReceipt, TurnStatus } from "./lifecy
 import { decimalPaise, type Command } from "./commands";
 import type { DraftView, Reply } from "./controller";
 import type { LedgerService } from "../domain/ledgerService";
-import type { Lang, Transaction } from "../domain/types";
+import type { BalanceSummary, Lang, Transaction } from "../domain/types";
 import { queryLedger } from "../domain/queries";
 import { validDate, addDays } from "../domain/dates";
 import { ui } from "../i18n/ui";
@@ -13,6 +13,7 @@ type Draft = {
   originTurnId?: string;
   id: string; version: number; status: "incomplete" | "review" | "saving" | "saved" | "cancelled" | "uncertain";
   employerId?: string; employerName?: string; earnedPaise?: number; paidPaise?: number;
+  unclassifiedPaise?: number;
   date: string; earnedDate?: string; receivedDate?: string; work?: string; recordId?: string; reversal?: boolean;
   duplicateDecision?: "another" | "replace"; duplicateIds?: string[];
   needsDate?: boolean;
@@ -107,8 +108,10 @@ export class NotebookState {
     if (d?.status !== "saved" || !this.financialComplete(receipt)) return;
     const saved = (await this.ledger.transactions()).filter(row => row.commandId === d.id);
     if (!saved.length) return;
-    return { say: this.savedMessage(d), phase: "COMPLETED", expectsAnswer: false,
-      turnId: id, saved, alreadySaved: true };
+    const balance = await this.ledger.summary({ employerId: saved[0].employerId });
+    return { say: this.savedMessage(d, balance), phase: "COMPLETED", expectsAnswer: false,
+      turnId: id, saved, alreadySaved: true,
+      balances: [{ employerId: saved[0].employerId, name: d.employerName ?? "", balancePaise: balance.balancePaise, kind: balance.kind }] };
   }
   recoveryContext(id: string) {
     const receipt = this.receipts.get(id);
@@ -340,7 +343,7 @@ export class NotebookState {
   view(): DraftView | undefined {
     const d = this.active ? this.drafts.get(this.active) : undefined;
     return d ? { id: d.id, originTurnId: d.originTurnId, version: d.version, status: d.status, employerName: d.employerName,
-      earnedPaise: d.earnedPaise, paidPaise: d.paidPaise,
+      earnedPaise: d.earnedPaise, paidPaise: d.paidPaise, unclassifiedPaise: d.unclassifiedPaise,
       operation: d.reversal ? "reversal" : d.recordId ? "correction" : "entry", original: d.original,
       deltaPaise: (d.earnedPaise ?? 0) - (d.paidPaise ?? 0), date: (d.earnedPaise !== undefined ? d.earnedDate : d.receivedDate) ?? d.date, earnedDate: d.earnedDate, receivedDate: d.receivedDate, work: d.work } : undefined;
   }
@@ -369,7 +372,7 @@ export class NotebookState {
       employers: await this.ledger.employers(), draft: this.view(),
       tasks: [...this.drafts.values()].filter(d => !["saved", "cancelled"].includes(d.status)).map(d => ({
         id: d.id, originTurnId: d.originTurnId, revision: d.version, status: d.status, employerName: d.employerName?.slice(0, 40),
-        date: d.date, earnedDate: d.earnedDate, receivedDate: d.receivedDate, earnedPaise: d.earnedPaise, paidPaise: d.paidPaise,
+        date: d.date, earnedDate: d.earnedDate, receivedDate: d.receivedDate, earnedPaise: d.earnedPaise, paidPaise: d.paidPaise, unclassifiedPaise: d.unclassifiedPaise,
       })), query: this.query, referenceEmployerId: this.referenceEmployerId,
       missing: this.active ? this.missing(this.drafts.get(this.active)!) : [],
       turnId: this.turn?.id, offeredReview: this.reviewView()?.canRespond && this.turn?.review ? {
@@ -388,10 +391,10 @@ export class NotebookState {
     this.changed(); return this.lastReply;
   }
   private missing(d: Draft) {
-    return [...(!d.employerName ? ["employer"] : []),
-      ...(!d.reversal && d.earnedPaise === undefined && d.paidPaise === undefined ? ["amount_or_kind"] : []),
+    return [...new Set([...(!d.employerName ? ["employer"] : []),
+      ...(d.unclassifiedPaise !== undefined ? ["kind"] : !d.reversal && d.earnedPaise === undefined && d.paidPaise === undefined ? ["amount_or_kind"] : []),
       ...(d.needsDate ? ["date"] : []), ...(d.unresolved ? [d.unresolved] : []), ...(d.reversal && !d.recordId ? ["record"] : []),
-      ...(d.duplicateIds?.length && d.duplicateDecision !== "another" && !d.recordId ? ["duplicate_decision"] : [])];
+      ...(d.duplicateIds?.length && d.duplicateDecision !== "another" && !d.recordId ? ["duplicate_decision"] : [])])];
   }
   private ensure(turnId: string, epoch: number, signal?: AbortSignal) {
     signal?.throwIfAborted();
@@ -449,9 +452,21 @@ export class NotebookState {
       return this.answer(result.say, { queryResult: result });
     }
     if (c.operation === "request_clarification") {
-      this.supersedeReview();
-      this.focus = this.active && this.receipts.get(turn)?.draftId === this.active ? "draft" : "conversation";
-      return this.answer(); // The LLM asks the focused question in the user's language.
+      const existing = c.draftId ? this.drafts.get(c.draftId) : this.active ? this.drafts.get(this.active) : undefined;
+      const facts = [c.employerId, c.employerName, c.earned, c.received, c.amount, c.date, c.earnedDate, c.receivedDate, c.dailyRate, c.work].some(value => value !== undefined);
+      if (!facts && !c.draftId && !(existing && !["saved", "cancelled"].includes(existing.status) && c.uncertainty)) {
+        this.supersedeReview();
+        this.focus = existing && !["saved", "cancelled"].includes(existing.status) ? "draft" : "conversation";
+        return this.answer();
+      }
+      // Clarification is a structured draft update, not a dead end that drops
+      // facts. Reuse the exact current identity; explicit stale revisions still
+      // pass through the ordinary validation below.
+      const revise = existing && !["saved", "cancelled"].includes(existing.status) && !c.newTask;
+      c = { ...c, operation: revise ? "revise_entry" : "prepare_entry",
+        ...(revise ? { draftId: c.draftId ?? existing.id, revision: c.revision ?? existing.version } : {}) };
+      if (this.recoveringTurn && !revise && this.receipts.get(turn)?.draftIds?.length)
+        throw new NotebookError("Resume the existing intention during recovery; never recreate it");
     }
     let d = c.draftId ? this.drafts.get(c.draftId) : this.active ? this.drafts.get(this.active) : undefined;
     this.focus = "draft";
@@ -522,7 +537,11 @@ export class NotebookState {
       if (!c.work) d.work = `${c.workDays} × ${formatINR(decimalPaise(c.dailyRate))}`;
     }
     if (c.received !== undefined) d.paidPaise = decimalPaise(c.received);
-    if (c.amount !== undefined) throw new NotebookError("Clarify whether the amount was earned or actually received");
+    if (c.amount !== undefined) {
+      // Never infer a financial type from a generic amount or a previous entry.
+      d.unclassifiedPaise = decimalPaise(c.amount);
+      d.earnedPaise = undefined; d.paidPaise = undefined;
+    } else if (c.earned !== undefined || c.received !== undefined || c.dailyRate !== undefined) delete d.unclassifiedPaise;
     if (c.work !== undefined) d.work = c.work;
     if (c.date !== undefined) { d.date = c.date; d.earnedDate = undefined; d.receivedDate = undefined; }
     if (c.earnedDate !== undefined) d.earnedDate = c.earnedDate;
@@ -533,7 +552,9 @@ export class NotebookState {
           (d.earnedPaise === undefined || d.earnedDate !== undefined) &&
           (d.paidPaise === undefined || d.receivedDate !== undefined))) d.needsDate = false;
     if (c.uncertainty && c.uncertainty !== "date") d.unresolved = c.uncertainty;
-    else if ([c.employerId, c.employerName, c.earned, c.received, c.dailyRate, c.date, c.recordId].some(v => v !== undefined)) d.unresolved = undefined;
+    else if ((d.unresolved === "employer" && (c.employerId || c.employerName)) ||
+        (["amount", "kind"].includes(d.unresolved ?? "") && (c.earned !== undefined || c.received !== undefined || c.dailyRate !== undefined)) ||
+        (["ambiguous", "unsupported"].includes(d.unresolved ?? "") && [c.employerId, c.employerName, c.earned, c.received, c.date, c.recordId].some(v => v !== undefined))) d.unresolved = undefined;
     for (const date of [d.date, d.earnedDate, d.receivedDate])
       if (date !== undefined && (!validDate(date) || date > this.ledger.today())) throw new NotebookError("Invalid financial date");
     if (c.recordId) {
@@ -626,11 +647,13 @@ export class NotebookState {
       d.status = "saved"; review.status = "saved"; this.review = undefined;
       if (receipt) { receipt.committing = false; receipt.status = this.financialComplete(receipt) ? "completed" : "processing"; receipt.resumable = !this.financialComplete(receipt); }
       this.referenceEmployerId = d.employerId;
+      const balance = await this.ledger.summary({ employerId: d.employerId });
+      const balances = [{ employerId: d.employerId!, name: d.employerName!, balancePaise: balance.balancePaise, kind: balance.kind }];
       if (this.turn?.id !== origin) {
         this.changed();
-        return { say: this.savedMessage(d), phase: "COMPLETED", expectsAnswer: false, turnId: origin, saved, alreadySaved };
+        return { say: this.savedMessage(d, balance), phase: "COMPLETED", expectsAnswer: false, turnId: origin, saved, alreadySaved, balances };
       }
-      return this.answer(this.savedMessage(d), { phase: "COMPLETED", saved, alreadySaved, draft: this.view() });
+      return this.answer(this.savedMessage(d, balance), { phase: "COMPLETED", saved, alreadySaved, balances, draft: this.view() });
     }); } catch (error) {
       if (receipt?.committing) {
         d.status = "uncertain"; review.status = "uncertain";
@@ -640,7 +663,8 @@ export class NotebookState {
       this.changed(); throw error;
     }
   }
-  private savedMessage(d: Draft) {
+  private savedMessage(d: Draft, balance?: BalanceSummary) {
+    if (balance) return messages(this.lang()).saved(messages(this.lang()).explain(d.employerName ?? "", balance));
     const t = ui(this.lang());
     const facts = d.reversal ? [t("Reversal")] : [
       ...(d.earnedPaise !== undefined ? [`${t("Earned")} ${formatINR(d.earnedPaise)}`] : []),
