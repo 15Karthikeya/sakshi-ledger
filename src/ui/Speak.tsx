@@ -110,8 +110,12 @@ export default function Speak(p: Props) {
   const [engineState, setEngineState] = useState<import("../voice/starter/state").VoiceState>("idle");
   const [sending, setSending] = useState(false);
   const [offlineMode, setOfflineMode] = useState(false);
-  const reply = onlineUsed && !offlineMode ? notebook.currentReply() ?? null : localReply;
-  const recovery = onlineUsed && !offlineMode ? notebook.recoveryAction(live) : undefined;
+  const [localVoice, setLocalVoice] = useState(false);
+  const reply = onlineUsed && !offlineMode && !localVoice ? notebook.currentReply() ?? null : localReply;
+  const recovery = onlineUsed && !offlineMode && !localVoice ? notebook.recoveryAction(live) : undefined;
+  const hiddenTurns = useRef(new Set<string>());
+  const localTurns = useRef(new Set<string>());
+  const localDraftMessages = useRef(new Set<string>());
   const activeScreen = useRef(p.active && !p.settings);
   activeScreen.current = p.active && !p.settings;
   const reviewCard = useRef<HTMLDivElement>(null);
@@ -162,7 +166,10 @@ export default function Speak(p: Props) {
     liveSession.current = null;
     setLive(false);
     setLiveReady(false);
-    setReply(session.controller.online.currentReply() ?? session.controller.reviewCurrent());
+    setLocalVoice(false);
+    const localDraft = session.controller.reviewCurrent();
+    if (localVoice && localDraft) setOfflineMode(true);
+    setReply(localDraft ?? session.controller.online.currentReply() ?? null);
     setMicEnabled(false);
   }
 
@@ -207,6 +214,9 @@ export default function Speak(p: Props) {
     setSending(false);
     setTyped("");
     setOfflineMode(false); setOnlineUsed(false);
+    hiddenTurns.current.clear();
+    localTurns.current.clear();
+    localDraftMessages.current.clear();
   }, [session]);
   useEffect(() => {
     const pause = () => {
@@ -231,6 +241,34 @@ export default function Speak(p: Props) {
     };
   }, [employers, txs]);
   const received = useMemo(() => summarize(txs).receivedPaise, [txs]);
+
+  function recordReceipt(result: Reply, local: boolean) {
+    if (!result.saved?.length && !result.alreadySaved && !result.cancelledDraft) return false;
+    const draft = result.receiptDraft ?? result.draft;
+    const turns = new Set(notebook.turns()
+      .filter(turn => draft?.id && turn.draftId === draft.id)
+      .map(turn => turn.id));
+    if (result.turnId) turns.add(result.turnId);
+    turns.forEach(id => hiddenTurns.current.add(id));
+    const localMessages = local ? new Set(localDraftMessages.current) : undefined;
+    if (local) localDraftMessages.current.clear();
+    const detail = draft && [draft.employerName,
+      draft.earnedPaise !== undefined && `${t("Earned")} ${formatINR(draft.earnedPaise)}`,
+      draft.paidPaise !== undefined && `${t("Received")} ${formatINR(draft.paidPaise)}`, draft.date].filter(Boolean);
+    const label = t(result.cancelledDraft ? "Cancelled" : "Saved");
+    const message: ChatMessage = { id: `receipt:${draft?.id ?? result.turnId ?? crypto.randomUUID()}`,
+      role: "assistant", text: detail?.length ? [label, ...detail].join(" · ") : result.say.trim() || label };
+    p.setMessages(rows => [...rows.filter(row => row.id !== message.id && !localMessages?.has(row.id) &&
+      (!row.turnId || !turns.has(row.turnId))), message].slice(-60));
+    return true;
+  }
+
+  function clearChat() {
+    notebook.turns().forEach(turn => hiddenTurns.current.add(turn.id));
+    p.messages.forEach(message => { if (message.turnId) hiddenTurns.current.add(message.turnId); });
+    localDraftMessages.current.clear();
+    p.setMessages([]);
+  }
 
   async function speak(text: string, endedAt?: number) {
     if (!text || document.hidden) return;
@@ -261,7 +299,7 @@ export default function Speak(p: Props) {
     fromCapture = false,
     resumeId?: string,
   ): Promise<boolean> {
-    const onlineRequested = !offlineMode && (cloudUnderstandingAllowed() || !!liveSession.current);
+    const onlineRequested = !!liveSession.current || (!offlineMode && !localVoice && cloudUnderstandingAllowed());
     if (onlineRequested) {
       openNewTurn();
       setError("");
@@ -300,13 +338,14 @@ export default function Speak(p: Props) {
     cancelCapture();
     stopSpeech();
     const my = ++token.current;
+    const localUserId = crypto.randomUUID();
     if (!session.controller.hasDraft() && endedAt === undefined)
       metrics.mark("task");
     try {
       p.setMessages((rows) =>
         [
           ...rows,
-          { id: crypto.randomUUID(), role: "user" as const, text },
+          { id: localUserId, role: "user" as const, text },
         ].slice(-60),
       );
       setError("");
@@ -323,12 +362,18 @@ export default function Speak(p: Props) {
       await p.refresh();
       if (result.ignored || my !== token.current) return false;
       setReply(result);
-      if (result.say)
+      const userId = localUserId;
+      const answerId = crypto.randomUUID();
+      if (result.draft || result.saved?.length || result.cancelledDraft) {
+        localDraftMessages.current.add(userId);
+        localDraftMessages.current.add(answerId);
+      }
+      if (!recordReceipt(result, true) && result.say)
         p.setMessages((rows) =>
           [
             ...rows,
             {
-              id: crypto.randomUUID(),
+              id: answerId,
               role: "assistant" as const,
               text: result.say,
             },
@@ -525,7 +570,7 @@ export default function Speak(p: Props) {
     }
   }
 
-  async function startLive(textOnly = false, audioRequested = p.audioReady && (!textOnly || kit.canReadback())): Promise<void> {
+  async function startLive(textOnly = false, audioRequested = p.audioReady && kit.canReadback()): Promise<void> {
     // Serialize upgrades, but re-evaluate the requested capabilities afterwards.
     if (liveStart.current) await liveStart.current;
     const task = connectLive(textOnly, audioRequested);
@@ -566,6 +611,7 @@ export default function Speak(p: Props) {
       const append = (id: string, role: "user" | "assistant", text: string, provenance?: { turnId: string; interrupted?: boolean }) => {
         if (request.signal.aborted) return;
         const turnId = provenance?.turnId ?? (role === "user" ? id : undefined);
+        if (turnId && hiddenTurns.current.has(turnId)) return;
         const order = notebook.turns().find(turn => turn.id === turnId)?.order;
         const message: ChatMessage = { id: role === "assistant" && turnId ? `reply:${turnId}` : id,
           role, text, turnId, order: order === undefined ? undefined : order * 2 + (role === "assistant" ? 1 : 0), interrupted: provenance?.interrupted };
@@ -577,10 +623,20 @@ export default function Speak(p: Props) {
       };
       const linkedNotebook = new NotebookGateway(
         session.controller,
-        async (result) => {
+        async (result, local) => {
           await p.refresh();
           if (request.signal.aborted) return;
           setReply(result);
+          if (local) {
+            setLocalVoice(true);
+            if (result.turnId) localTurns.current.add(result.turnId);
+            if (result.turnId && (result.draft || result.saved?.length || result.cancelledDraft))
+              localDraftMessages.current.add(result.turnId);
+          }
+          if (!recordReceipt(result, !!local) && local && result.say && result.turnId) {
+            append(`reply:${result.turnId}`, "assistant", result.say, { turnId: result.turnId });
+            if (result.draft) localDraftMessages.current.add(`reply:${result.turnId}`);
+          }
           if (result.navigate) {
             p.setStatementFor(
               result.navigate.employerId,
@@ -590,11 +646,14 @@ export default function Speak(p: Props) {
           }
         },
         (id, text) => append(id, "user", text),
+        () => { if (!request.signal.aborted) setError(t("Voice model rate limit")); },
       );
       gateway.current = linkedNotebook;
       const voice = new VoiceSession({
         notebook: (value) => linkedNotebook.handle(value),
-        message: append,
+        message: (id, role, text, provenance) => {
+          if (!provenance || !localTurns.current.has(provenance.turnId)) append(id, role, text, provenance);
+        },
         state: (state) => {
           if (request.signal.aborted) return;
           setEngineState(state);
@@ -602,6 +661,11 @@ export default function Speak(p: Props) {
           setBusy(state === "thinking" || state === "executing");
         },
         microphone: (enabled) => { if (!request.signal.aborted) setMicEnabled(enabled); },
+        speechUnavailable: (stage) => {
+          if (request.signal.aborted) return;
+          setError(t(stage === "stt_error" ? "Speech not ready" : "Speech unavailable"));
+          if (browserVoice >= 0) setFallback(browserVoice);
+        },
         userStarted: () => {
           if (!request.signal.aborted) { notebook.beginInput(); openNewTurn(); }
         },
@@ -614,7 +678,8 @@ export default function Speak(p: Props) {
             setEngineState("error");
             setError(t("Conversation disconnected"));
             if (browserVoice >= 0) setFallback(browserVoice);
-            setReply(session.controller.online.currentReply() ?? null);
+            if (session.controller.hasDraft()) setOfflineMode(true);
+            else setReply(session.controller.online.currentReply() ?? null);
             setBusy(false);
             setSpeaking(false);
             liveSession.current = null;
@@ -649,7 +714,7 @@ export default function Speak(p: Props) {
     }
   }, [p.settings]);
 
-  const d: DraftView | undefined = reply?.draft;
+  const d: DraftView | undefined = reply?.draft?.status === "saved" ? undefined : reply?.draft;
   const labels =
     lang === "te-IN"
       ? {
@@ -718,12 +783,14 @@ export default function Speak(p: Props) {
     }
     if (stage === "transcribing" || stage === "permission") { cancelCapture(); return; }
     if (!captureActive) manuallyClosed.current = false;
-    if (!offlineMode && (p.speechReady || liveSession.current?.supportsMicrophone)) {
+    if (liveSession.current?.supportsMicrophone || (!offlineMode && !localVoice && p.speechReady)) {
       const approved = preferences.get("micConsent.livekit.v1") === "on";
       if (approved) void startLive(false).catch(() => setError(t("Live voice failed")));
       else setLiveConsent(true);
-    } else if (!offlineMode && cloudUnderstandingAllowed()) {
+    } else if (!offlineMode && !localVoice && cloudUnderstandingAllowed()) {
       setError(t("Speech not ready"));
+      const browserVoice = kit.stt.findIndex(provider => provider.name === "browser");
+      if (browserVoice >= 0) setFallback(browserVoice);
     } else void listen();
   };
   async function submitTyped() {
@@ -741,7 +808,7 @@ export default function Speak(p: Props) {
     }
   }
   async function draftAction(save: boolean) {
-    if (!onlineUsed || offlineMode) { await process(save ? "yes" : "cancel"); return; }
+    if (!onlineUsed || offlineMode || localVoice) { await process(save ? "yes" : "cancel"); return; }
     const draft = reply?.draft;
     if (!draft?.id || financialAction.current) return;
     financialAction.current = true;
@@ -755,7 +822,7 @@ export default function Speak(p: Props) {
         : await session.controller.online.cancelFromUI(draft.id, draft.version);
       if (notebookOwner.current !== notebook) return;
       setReply(result); await p.refresh();
-      if (result.say) {
+      if (!recordReceipt(result, false) && result.say) {
         const order = notebook.turns().find(turn => turn.id === result.turnId)?.order;
         const message: ChatMessage = { id: `receipt:${draft.id}`, role: "assistant", text: result.say,
           turnId: result.turnId, order: order === undefined ? undefined : order * 2 + 1 };
@@ -790,7 +857,7 @@ export default function Speak(p: Props) {
     [txs],
   );
   const inputDisabled = sending || (busy && !live);
-  const online = onlineUsed && !offlineMode;
+  const online = onlineUsed && !offlineMode && !localVoice;
   const draftActions = online ? notebook.actions() : {
     canSave: reply?.phase === "CONFIRMING", canCancel: reply?.phase === "CONFIRMING", canReview: false, pending: busy,
   };
@@ -1021,6 +1088,7 @@ export default function Speak(p: Props) {
               <button
                 className="text-link"
                 onClick={() => {
+                  stopLive();
                   setOfflineMode(true);
                   setConsent(fallback);
                 }}
@@ -1028,12 +1096,16 @@ export default function Speak(p: Props) {
                 {t("Try browser voice")}
               </button>
             )}
-            {(live || (cloudUnderstanding && (offlineMode || !p.textReady || !!error))) && <div className="conversation-controls">
-              {live && <span className="live-status" role="status">{t(engineState === "reconnecting" ? "Reconnecting" : engineState === "interrupted" ? "Interrupted" : "Conversation connected")}</span>}
+            {(live || localVoice || (cloudUnderstanding && (offlineMode || !p.textReady || !!error))) && <div className="conversation-controls">
+              {live && <span className="live-status" role="status">{t(engineState === "reconnecting" ? "Reconnecting" : !micEnabled && liveSession.current?.supportsMicrophone ? "Mic paused" : localVoice ? "Local voice mode" : engineState === "interrupted" ? "Interrupted" : "Conversation connected")}</span>}
               {live && speaking && <button type="button" className="text-link" onClick={() => { void liveSession.current?.interrupt().catch(() => setError(t("Live voice failed"))); }}>{t("Stop reply")}</button>}
               {live && liveReady && <button type="button" className="text-link" onClick={stopLive}>{t("End voice conversation")}</button>}
+              {localVoice && p.textReady && !session.controller.hasDraft() &&
+                <button type="button" className="text-link" onClick={() => { stopLive(); setError(""); }}>{t("Use model assistance")}</button>}
               {cloudUnderstanding && (offlineMode || (!live && (!p.textReady || !!error))) && <button type="button" className="text-link" onClick={() => { stopLive(); setOfflineMode(!offlineMode); setReply(offlineMode ? session.controller.online.currentReply() ?? null : session.controller.reviewCurrent()); setError(""); }}>{t(offlineMode ? "Use model assistance" : "Use offline compatibility")}</button>}
             </div>}
+            {p.messages.length > 0 && <button type="button" className="text-link" disabled={busy || sending}
+              onClick={clearChat}>{t("Clear chat")}</button>}
             <form
               className="chat-composer"
               onSubmit={(e) => {

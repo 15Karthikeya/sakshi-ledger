@@ -31,6 +31,7 @@ export interface EngineCallbacks {
   ended: () => void;
   userStarted?: () => void;
   microphone?: (enabled: boolean) => void;
+  speechUnavailable?: (stage: "stt_error" | "tts_error") => void;
 }
 let active: VoiceSession | undefined;
 export function activeVoiceSession() {
@@ -193,6 +194,7 @@ export class VoiceSession {
         if (!this.current(participant) || track.kind !== Track.Kind.Audio)
           return;
         const el = track.attach();
+        el.muted = !this.outputEnabled;
         el.onplaying = () => {
           const wait = this.readbackWaiter;
           if (wait && !wait.audible) {
@@ -264,7 +266,10 @@ export class VoiceSession {
           this.revision.set(event.tool.id, event.tool.revision ?? 0);
         }
         if (event?.type === "interrupted") this.callbacks.state("interrupted");
-        if (event?.type === "error") this.callbacks.state("error");
+        if (event?.type === "error") {
+          this.callbacks.state("error");
+          if (event.speechStage) this.callbacks.speechUnavailable?.(event.speechStage);
+        }
       });
       await room.connect(credentials.url, credentials.token);
       if (this.closed) return;
@@ -357,11 +362,14 @@ export class VoiceSession {
   }
   async setOutput(enabled: boolean) {
     if (enabled && !this.outputAllowed) throw new Error("Reconnect to enable spoken replies");
-    this.outputGeneration++;
+    const generation = ++this.outputGeneration;
     this.outputEnabled = false;
+    for (const element of this.audio) element.muted = true;
     await this.rpc("voice.output", JSON.stringify({ enabled }));
     if (enabled) await this.room?.startAudio();
+    if (generation !== this.outputGeneration) return;
     this.outputEnabled = enabled;
+    if (enabled) for (const element of this.audio) element.muted = false;
   }
   async readback(text: string, first?: () => void) {
     if (this.readbackWaiter) throw new Error("Readback already playing");

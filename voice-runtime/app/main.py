@@ -25,10 +25,12 @@ from app.services.notebook import (
     install_notebook_rpc,
     install_response_receipts,
     prepare_turn,
+    say_local_reply,
     restore_history,
     turn_context,
 )
 from app.services.workbench import install_workbench
+from app.workbench.contracts import TOPIC, encode_event
 
 logger = logging.getLogger("sakshi.voice")
 
@@ -47,7 +49,15 @@ class SakshiAgent(MainAgent):
             await self.bridge.call("invalidate")
             raise StopResponse()
         async with self.bridge.lock:
-            result = await prepare_turn(self.bridge, self.session, text, new_message.id, new_message.created_at)
+            speech = self.bridge.local_playout
+            if speech is not None and not speech.done():
+                raise StopResponse()
+            playback = {} if speech is None else {"review_heard": (
+                not speech.interrupted and speech.exception() is None
+                and self.session.output.audio_enabled
+                and self.bridge.local_playout_version == self.bridge.output_version
+            )}
+            result = await prepare_turn(self.bridge, self.session, text, new_message.id, new_message.created_at, **playback)
             if result.get("generate") is False:
                 raise StopResponse()
             turn_context(turn_ctx, result)
@@ -173,6 +183,46 @@ async def voice_session(ctx: JobContext):
             getattr(cause, "status_code", None),
             recoverable,
         )
+        turn_id = bridge.generating_turn
+        stage = getattr(error, "type", None)
+        if (stage == "llm_error"
+                and getattr(cause, "status_code", None) == 429 and not recoverable
+                and turn_id and turn_id == bridge.turn_id and turn_id != bridge.limited_turn):
+            bridge.limited_turn = turn_id
+
+            async def continue_locally():
+                async with bridge.lock:
+                    if bridge.closed or bridge.turn_id != turn_id:
+                        return
+                    try:
+                        result = await bridge.call("model_limited", turnId=turn_id)
+                        if result.get("blocked"):
+                            session.say({
+                                "te-IN": "AI ప్రస్తుతం అందుబాటులో లేదు. కొనసాగించే ముందు స్క్రీన్‌పై ఎంట్రీని చూడండి.",
+                                "hi-IN": "AI अभी उपलब्ध नहीं है। आगे बढ़ने से पहले स्क्रीन पर एंट्री देखें।",
+                                "en-IN": "The AI is temporarily rate-limited. Check the entry on screen before continuing.",
+                            }[lang], allow_interruptions=False)
+                        else:
+                            say_local_reply(bridge, session, result)
+                    except Exception:
+                        logger.warning("Local continuation unavailable")
+
+            task = asyncio.create_task(continue_locally())
+            bridge.response_tasks.add(task)
+            task.add_done_callback(bridge.response_tasks.discard)
+        elif stage in ("stt_error", "tts_error") and not recoverable:
+            async def notify_speech_failure():
+                try:
+                    await ctx.room.local_participant.publish_data(
+                        encode_event({"type": "error", "code": "provider_unavailable", "message": stage}),
+                        reliable=True, topic=TOPIC, destination_identities=[identity],
+                    )
+                except Exception:
+                    logger.warning("Could not deliver speech failure")
+
+            task = asyncio.create_task(notify_speech_failure())
+            bridge.response_tasks.add(task)
+            task.add_done_callback(bridge.response_tasks.discard)
         # The native AgentSession counts consecutive stage errors and closes
         # only after its configured limit. Closing here on the first failed
         # response bypassed that recovery policy and discarded the live turn.

@@ -1,6 +1,7 @@
 ﻿import type { ConversationController, Reply } from "./controller";
 import { NotebookError } from "./notebookState";
 import { validateCommand } from "./commands";
+import { isStandaloneApproval } from "../nlu/text";
 
 /** Capability-scoped bridge to the device's one financial executor.
  * SDK user turns and model tool proposals use different message types. A model
@@ -10,6 +11,8 @@ export class NotebookGateway {
   private closed = false;
   private turn?: string;
   private generation = 0;
+  private local = false;
+  private localReplies = new Map<string, { text: string; result: Promise<{ generate: false; localSay?: string }> }>();
   private cancellation = new AbortController();
   private calls = new Map<
     string,
@@ -18,8 +21,9 @@ export class NotebookGateway {
   private turns = new Map<string, { text: string; result: Promise<{ consumed: boolean; generate: boolean; context?: unknown }> }>();
   constructor(
     private controller: ConversationController,
-    private replied: (reply: Reply) => Promise<void>,
+    private replied: (reply: Reply, local?: boolean) => Promise<void>,
     private heard: (id: string, text: string) => void,
+    private rateLimited: () => void = () => {},
   ) {}
   invalidate() {
     this.generation++;
@@ -51,7 +55,8 @@ export class NotebookGateway {
       input_released: ["action", "turnId", "responseId"],
       response_completed: ["action", "turnId", "responseId", "status", "items", "reviewPresentation"],
       invalidate: ["action"],
-      turn: ["action", "turnId", "text", "createdAt", "resume"],
+      turn: ["action", "turnId", "text", "createdAt", "resume", "reviewHeard"],
+      model_limited: ["action", "turnId"],
       command: ["action", "turnId", "callId", "command"],
     };
     const keys = allowed[String(v.action)];
@@ -149,11 +154,58 @@ export class NotebookGateway {
     }
     if (typeof v.turnId !== "string" || !/^[\w-]{1,100}$/.test(v.turnId))
       throw new Error("Invalid turn");
+    if (v.action === "model_limited") {
+      if (v.turnId !== this.turn) return { generate: false };
+      if (this.local) return { generate: false };
+      const turn = this.turns.get(v.turnId);
+      if (!turn) return { generate: false };
+      const generation = this.generation;
+      const wasApproval = this.controller.online.currentReply()?.review !== undefined;
+      this.cancellation.abort();
+      const state = await this.controller.online.context();
+      if (this.closed || generation !== this.generation) return { generate: false };
+      const receipt = this.controller.online.turns().find(receipt => receipt.id === v.turnId);
+      if (receipt?.status === "completed" && receipt.draftId && !receipt.committing)
+        return { generate: false };
+      const review = state.offeredReview;
+      if (receipt && !receipt.committing && review && isStandaloneApproval(turn.text)) {
+        try {
+          const reply = await this.controller.online.execute({
+            operation: "respond_to_review", draftId: review.draftId, revision: review.revision,
+            reviewId: review.id, decision: "approve", evidence: turn.text,
+          }, v.turnId);
+          if (this.closed || generation !== this.generation) return { generate: false };
+          this.local = state.tasks.length === 1 && !this.controller.hasDraft();
+          if (this.local) this.cancellation = new AbortController();
+          await this.replied(reply, this.local);
+          return { generate: false, localSay: reply.say };
+        } catch {
+          this.controller.online.failedSend(v.turnId);
+          this.rateLimited();
+          return { generate: false, blocked: true };
+        }
+      }
+      if (!receipt || receipt.committing || receipt.draftId ||
+          state.tasks.length || wasApproval || this.controller.hasDraft()) {
+        this.controller.online.failedSend(v.turnId);
+        this.rateLimited();
+        return { generate: false, blocked: true };
+      }
+      this.controller.online.invalidate();
+      this.cancellation = new AbortController();
+      this.local = true;
+      return this.localTurn(v.turnId, turn.text);
+    }
     if (v.action === "turn") {
       if (typeof v.text !== "string" || !v.text.trim() || v.text.length > 1000)
         throw new Error("Invalid input");
       if (v.resume !== undefined && typeof v.resume !== "boolean") throw new Error("Invalid resume option");
+      if (v.reviewHeard !== undefined && typeof v.reviewHeard !== "boolean") throw new Error("Invalid review playback");
       const previous = this.turns.get(v.turnId);
+      if (this.local) {
+        if (previous && previous.text !== v.text) throw new Error("Conflicting turn");
+        return this.localTurn(v.turnId, v.text, v.reviewHeard !== false);
+      }
       if (previous) {
         if (previous.text !== v.text) throw new Error("Conflicting turn");
         if (!v.resume) return { ...await previous.result, generate: false };
@@ -181,7 +233,7 @@ export class NotebookGateway {
       return result;
     }
     if (
-      v.turnId !== this.turn ||
+      this.local || v.turnId !== this.turn ||
       typeof v.callId !== "string" ||
       !/^[\w-]{1,128}$/.test(v.callId)
     )
@@ -223,6 +275,24 @@ export class NotebookGateway {
       return { reply: voiceReply(reply) };
     })();
     this.calls.set(callKey, { digest, result });
+    return result;
+  }
+
+  private localTurn(id: string, text: string, reviewHeard = true) {
+    const existing = this.localReplies.get(id);
+    if (existing) {
+      if (existing.text !== text) throw new Error("Conflicting turn");
+      return existing.result.then(() => ({ generate: false as const }));
+    }
+    const result = (async () => {
+      this.heard(id, text);
+      const reply = await this.controller.handle(text, this.cancellation.signal, reviewHeard);
+      this.controller.online.finishLocally(id);
+      if (!this.closed) await this.replied({ ...reply, turnId: id }, true);
+      return { generate: false as const, localSay: this.closed ? undefined : reply.say };
+    })();
+    if (this.localReplies.size >= 256) this.localReplies.delete(this.localReplies.keys().next().value!);
+    this.localReplies.set(id, { text, result });
     return result;
   }
 }

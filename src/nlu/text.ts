@@ -251,6 +251,10 @@ export const WORDS = {
   second: ["second", "2", "rendu", "doosra", "రెండు"],
 };
 
+export function isStandaloneApproval(text: string): boolean {
+  return WORDS.yes.includes(text.toLowerCase().normalize("NFC").trim().replace(/[.!।]+$/u, "").trim());
+}
+
 export const WORK_LABELS: [string[], string][] = [
   [
     ["clean", "jhadu", "safai", "pocha", "శుభ్ర", "సాఫ్", "सफाई", "पोछा"],

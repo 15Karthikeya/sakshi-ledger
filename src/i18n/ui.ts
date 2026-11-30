@@ -297,6 +297,10 @@ const text = {
     "इस ब्राउज़र में रिकॉर्ड नहीं खुल सके। दूसरे Sakshi टैब बंद कर फिर कोशिश करें।",
   ],
   Retry: ["మళ్లీ ప్రయత్నించండి", "फिर कोशिश करें"],
+  "Clear chat": ["సంభాషణను తుడిచేయండి", "चैट साफ़ करें"],
+  "Local voice mode": ["స్థానిక వాయిస్ మోడ్", "स्थानीय वॉइस मोड"],
+  "Mic paused": ["మైక్ ఆగింది", "माइक रुका है"],
+  "Voice model rate limit": ["AI సేవ పరిమితిని చేరుకుంది. కొనసాగించే ముందు ఎంట్రీని చూడండి.", "AI सेवा की सीमा पूरी हो गई है। आगे बढ़ने से पहले एंट्री देखें।"],
   Cancel: ["రద్దు", "रद्द करें"],
   "Not saved": ["ఇంకా సేవ్ కాలేదు", "अभी सेव नहीं हुआ"],
   Heard: ["విన్నది", "सुना"],
@@ -399,6 +403,7 @@ const text = {
 } as const;
 export type UIKey = keyof typeof text;
 const english: Partial<Record<UIKey, string>> = {
+  "Voice model rate limit": "The AI is temporarily rate-limited. Check the entry before retrying.",
   "Notebook help": "Speak or type your work and payments. Check the name, amount and date before you save. If the microphone cannot start, check your browser permissions or type your entry.",
   "Welcome tagline": "Your work. Your record. Your proof.",
   "Welcome description": "Record your work and payments using your own language.",

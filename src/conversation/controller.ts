@@ -4,7 +4,7 @@ import { queryLedger } from "../domain/queries";
 import type { LedgerQuery } from "../nlu/queries";
 import { ui } from "../i18n/ui";
 import { formatINR } from "../domain/money";
-import { norm } from "../nlu/text";
+import { isStandaloneApproval, norm } from "../nlu/text";
 import { addDays } from "../domain/dates";
 import { columnsOf, indexById, summarize } from "../domain/ledger";
 import type { LedgerService } from "../domain/ledgerService";
@@ -80,6 +80,8 @@ export interface DraftView {
 }
 export interface Reply {
   turnId?: string;
+  cancelledDraft?: boolean;
+  receiptDraft?: DraftView;
   actions?: import("./lifecycle").DraftActions;
   review?: ReviewView;
   reviewId?: string;
@@ -161,7 +163,10 @@ export class ConversationController {
   }
   /** Reconstruct a prompt without changing draft facts or saving. */
   reviewCurrent(): Reply | null {
-    if (this.busy || !this.draft) return null;
+    return this.busy ? null : this.reviewDraft();
+  }
+  private reviewDraft(): Reply | null {
+    if (!this.draft) return null;
     const m = this.m(),
       p = this.pending;
     this.phase = p ? "CLARIFYING" : "CONFIRMING";
@@ -203,10 +208,12 @@ export class ConversationController {
   }
 
   cancel(say = this.m().cancelled()): Reply {
+    const cancelledDraft = this.draft !== null;
+    const receiptDraft = this.view();
     this.draft = null;
     this.pending = null;
     this.phase = "IDLE";
-    return this.reply(say);
+    return this.reply(say, { cancelledDraft, receiptDraft });
   }
 
   private context(employers: Employer[], signal?: AbortSignal): ParseContext {
@@ -244,6 +251,7 @@ export class ConversationController {
   async handle(
     text: string,
     signal?: AbortSignal,
+    reviewHeard?: boolean,
   ): Promise<Reply> {
     if (this.busy)
       return {
@@ -259,6 +267,11 @@ export class ConversationController {
       const context = this.context(employers, signal);
       const parsed = await this.d.resolver.resolve(text, context);
       signal?.throwIfAborted();
+      if (reviewHeard !== undefined && this.draft && parsed.intent === "CONFIRM" &&
+          (!reviewHeard || !isStandaloneApproval(text))) {
+        // Re-present the pending question or review before honoring a spoken yes.
+        return this.reviewDraft() ?? this.reply(this.m().unknown());
+      }
       if (parsed.negatedPayment) return await this.denyPayment(parsed);
       if (parsed.invalidAmount) {
         // An attempted correction invalidates the previous confirmation offer.
@@ -749,12 +762,14 @@ export class ConversationController {
       reverseIds: d.reverseIds,
     });
     const sum = await this.d.ledger.summary({ employerId: d.employer.id });
+    const receiptDraft = this.view();
     this.draft = null;
     this.pending = null;
     this.phase = "COMPLETED";
     return this.reply(m.saved(m.explain(d.employer.name, sum)), {
       saved: res.saved,
       alreadySaved: res.alreadySaved,
+      receiptDraft,
       draft: undefined,
     });
   }
