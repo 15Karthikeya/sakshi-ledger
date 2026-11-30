@@ -69,6 +69,37 @@ Leave `LIVEKIT_ENABLED=false` for zero-key operation. The backend then starts on
 the API. Typed/local parsing and IndexedDB remain usable, and browser speech has
 its own consent flow. Browser-vendor speech is not guaranteed offline.
 
+## Welcome and mobile sign-in
+
+Open the app to choose Telugu, Hindi or English and sign in or continue as a
+guest. The keyless guest notebook starts with labelled sample records. Its
+changes reset on reload, and it offers statement previews for practice.
+
+For a local OTP test, add `AUTH_PROVIDER=demo` to your private root `.env` and
+restart `npm run backend`. The demo is available via the loopback development
+API. Use a fictional 10-digit mobile number beginning with 6–9. Enter the
+six-digit code from the backend terminal. This mode sends no SMS.
+
+To enable SMS, select `AUTH_PROVIDER=twilio`. Set
+`TWILIO_VERIFY_SERVICE_SID`, `TWILIO_API_KEY`, and `TWILIO_API_SECRET` for a
+[Twilio Verify service](https://www.twilio.com/docs/verify/) configured to
+send six-digit codes to your intended destinations. Set a stable private
+`AUTH_ACCOUNT_SECRET` using
+`node -p "require('node:crypto').randomBytes(32).toString('hex')"`. Use HTTPS
+for public deployments. The loopback development backend also accepts local HTTP
+for testing. Confirm destination delivery with your provider account before
+relying on live SMS.
+
+The server keeps expiring challenges, rate limits and login sessions in process
+memory. Restarting the server ends its sessions. A multi-instance deployment
+needs shared challenge, rate-limit and session storage.
+
+Account sign-in selects a browser-local notebook. Records are not synced to
+other devices. The old device notebook remains available from the welcome page
+in the browser that created it. The browser profile is the storage security
+boundary. A previously opened signed-in notebook can be used offline until
+session expiry. After an offline reload, reconnect to restore the sign-in.
+
 ## Architecture
 
 ```text

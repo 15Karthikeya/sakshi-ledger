@@ -26,9 +26,11 @@ export default function Statement({
   workerName,
   initialEmployer,
   initialPeriod,
+  guest = false,
 }: Shared & {
   initialEmployer?: string;
   initialPeriod?: { from?: string; to?: string };
+  guest?: boolean;
 }) {
   const t = ui(lang),
     today = isoDate(new Date());
@@ -87,7 +89,7 @@ export default function Statement({
         <div>
           <span className="eyebrow">{t("Statement preview")}</span>
           <h2>{t("Wage statement")}</h2>
-          <p>{t("Choose employer and period, then save or share.")}</p>
+          <p>{t(guest ? "Choose employer and period to preview." : "Choose employer and period, then save or share.")}</p>
         </div>
       </div>
       {!employers.length ? (
@@ -189,6 +191,7 @@ export default function Statement({
                     </span>
                     <h2>{t("Wage statement")}</h2>
                   </div>
+                  {guest && <p className="guest-statement-note">{t("Guest sample statement")}</p>}
                   <dl className="statement-meta">
                     {showName && (
                       <div>
@@ -316,7 +319,7 @@ export default function Statement({
             <div className="export-actions">
               <button
                 className="primary-button"
-                disabled={!valid}
+                disabled={!valid || guest}
                 onClick={() => window.print()}
               >
                 <Download aria-hidden="true" size={18} />
@@ -324,7 +327,7 @@ export default function Statement({
               </button>
               <button
                 className="secondary-button"
-                disabled={!valid}
+                disabled={!valid || guest}
                 onClick={() => {
                   const tab = window.open(whatsappUrl(exportText), "_blank");
                   if (tab) {
@@ -337,7 +340,7 @@ export default function Statement({
                 {t("Share on WhatsApp")}
               </button>
             </div>
-            <p className="export-hint">{t("Print help")}</p>
+            <p className="export-hint">{t(guest ? "Sign in to export" : "Print help")}</p>
           </div>
         </>
       )}

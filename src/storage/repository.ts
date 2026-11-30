@@ -1,11 +1,11 @@
 import type { LedgerRepository } from "../domain/ledger";
 import type { Employer, Transaction } from "../domain/types";
 
-export function recordsChanged() {
+export function recordsChanged(revision = "sakshi.revision") {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new Event("sakshi:records"));
+  window.dispatchEvent(new CustomEvent("sakshi:records", { detail: revision }));
   try {
-    localStorage.setItem("sakshi.revision", crypto.randomUUID());
+    localStorage.setItem(revision, crypto.randomUUID());
   } catch {
     /* IndexedDB may work even when localStorage is restricted. */
   }
@@ -46,13 +46,19 @@ export class MemoryRepository implements LedgerRepository {
 export class IndexedDbRepository implements LedgerRepository {
   private dbp?: Promise<IDBDatabase>;
 
+  constructor(private name = "sakshi") {}
+
+  get revision() {
+    return `${this.name}.revision`;
+  }
+
   async withExclusiveWrite<T>(write: () => Promise<T>): Promise<T> {
     const locks = globalThis.navigator?.locks;
-    return locks ? await locks.request("sakshi-ledger-write", write) : write();
+    return locks ? await locks.request(`${this.name}-ledger-write`, write) : write();
   }
   private db() {
     return (this.dbp ??= new Promise<IDBDatabase>((res, rej) => {
-      const r = indexedDB.open("sakshi", 1);
+      const r = indexedDB.open(this.name, 1);
       let failed = false;
       const fail = (error: unknown) => {
         failed = true;
@@ -110,7 +116,7 @@ export class IndexedDbRepository implements LedgerRepository {
         };
       }
       t.oncomplete = () => {
-        recordsChanged();
+        recordsChanged(this.revision);
         res("ADDED");
       };
       t.onabort = () => (dup ? res("DUPLICATE") : rej(t.error));
@@ -122,7 +128,7 @@ export class IndexedDbRepository implements LedgerRepository {
       const t = d.transaction("employers", "readwrite");
       t.objectStore("employers").put(e);
       t.oncomplete = () => {
-        recordsChanged();
+        recordsChanged(this.revision);
         res();
       };
       t.onerror = () => rej(t.error);
@@ -146,7 +152,7 @@ export class IndexedDbRepository implements LedgerRepository {
         }
       };
       tx.oncomplete = () => {
-        recordsChanged();
+        recordsChanged(this.revision);
         resolve();
       };
       tx.onabort = tx.onerror = () => reject(error ?? tx.error);
@@ -162,7 +168,7 @@ export class IndexedDbRepository implements LedgerRepository {
       t.objectStore("transactions").clear();
       t.objectStore("employers").clear();
       t.oncomplete = () => {
-        recordsChanged();
+        recordsChanged(this.revision);
         res();
       };
       t.onerror = () => rej(t.error);

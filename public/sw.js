@@ -17,7 +17,7 @@ async function cacheShell(shell) {
   if (!assets.some((url) => url.endsWith(".js")))
     throw new Error("Shell has no scripts");
   const ready = await Promise.all(
-    [...assets, "/manifest.webmanifest", "/icon.svg"].map(async (url) => {
+    [...assets, "/manifest.webmanifest", "/icon.svg", "/welcome-worker.jpg"].map(async (url) => {
       const response = await fetch(url, { cache: "reload" });
       if (!validAsset(url, response)) throw new Error("Invalid asset");
       // Fully consume bodies before making any cache changes.
@@ -101,7 +101,7 @@ self.addEventListener("fetch", (event) => {
     );
   } else if (
     url.pathname.startsWith("/assets/") ||
-    ["/manifest.webmanifest", "/icon.svg"].includes(url.pathname)
+    ["/manifest.webmanifest", "/icon.svg", "/welcome-worker.jpg"].includes(url.pathname)
   ) {
     event.respondWith(
       (async () => {

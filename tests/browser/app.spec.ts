@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 
 async function english(page: Page) {
   await page.addInitScript(() => {
+    sessionStorage.setItem("sakshi.notebook", "legacy");
     if (!localStorage.getItem("sakshi.lang"))
       localStorage.setItem("sakshi.lang", "en-IN");
     // Silence test speech and make playback deterministic. This is not an audio test.
@@ -18,7 +19,7 @@ async function english(page: Page) {
       },
     });
   });
-  await page.goto("/");
+  await page.goto("/app");
   await expect(page.getByLabel("Type your entry")).toBeVisible();
 }
 async function command(page: Page, text: string) {
@@ -83,7 +84,7 @@ test("two real tabs refresh after a write and practice remains isolated", async 
 }) => {
   await english(page);
   const second = await context.newPage();
-  await second.goto("/");
+  await english(second);
   await expect(second.locator(".balance-display")).toHaveText("₹0");
   await addWork(page);
   await expect(second.locator(".balance-display")).toHaveText("₹550");
@@ -189,7 +190,7 @@ test("simultaneous confirmations across tabs prompt for duplicates before a seco
   await english(page);
   await addWork(page);
   const second = await context.newPage();
-  await second.goto("/");
+  await english(second);
   await expect(second.getByLabel("Type your entry")).toBeVisible();
   await command(page, "Sharma ji 600 ka kaam kiya");
   await command(second, "Sharma ji 600 ka kaam kiya");

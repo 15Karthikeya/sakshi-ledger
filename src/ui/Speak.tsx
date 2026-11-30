@@ -25,13 +25,12 @@ import { summarize } from "../domain/ledger";
 import { formatINR } from "../domain/money";
 import { StatusBadge, SummaryCard } from "./primitives";
 import { ui, workLabel } from "../i18n/ui";
-import { IndexedDbRepository } from "../storage/repository";
 import type { Tab } from "./App";
+import type { workspacePreferences } from "./preferences";
 import { PRACTICE, type Mode } from "./session";
 import type { Shared } from "./shared";
-import { cloudReadbackAllowed, microphoneLease } from "./voice";
+import { microphoneLease } from "./voice";
 import { VoiceConsent } from "./VoiceConsent";
-import { cloudUnderstandingAllowed } from "./voice";
 import { NotebookGateway } from "../conversation/notebookGateway";
 import type { VoiceSession } from "../voice/session";
 
@@ -50,6 +49,8 @@ interface Props extends Shared {
   settings: boolean;
   active: boolean;
   mode: Mode;
+  guest: boolean;
+  preferences: ReturnType<typeof workspacePreferences>;
   setMode: (m: Mode) => void;
   setTab: (t: Tab) => void;
   setStatementFor: (
@@ -64,8 +65,9 @@ interface Props extends Shared {
 }
 type CaptureStage = "idle" | "permission" | "listening" | "transcribing";
 export default function Speak(p: Props) {
-  const { session, lang, employers, txs, kit, metrics } = p,
+  const { session, lang, employers, txs, kit, metrics, preferences } = p,
     t = ui(lang);
+  const cloudUnderstandingAllowed = () => preferences.get("cloudUnderstanding") === "on";
   const chatRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [following, setFollowing] = useState(true);
@@ -88,7 +90,7 @@ export default function Speak(p: Props) {
   const [error, setError] = useState("");
   const [consent, setConsent] = useState<number | null>(null);
   const [fallback, setFallback] = useState<number | null>(null);
-  const [cloudReadback, setCloudReadback] = useState(cloudReadbackAllowed);
+  const [cloudReadback, setCloudReadback] = useState(kit.canReadback);
   const [cloudUnderstanding, setCloudUnderstanding] = useState(
     cloudUnderstandingAllowed,
   );
@@ -361,13 +363,7 @@ export default function Speak(p: Props) {
       setError(t("Mic unavailable"));
       return;
     }
-    let permitted = approved;
-    try {
-      permitted ||=
-        localStorage.getItem("sakshi.micConsent." + providerName) === "on";
-    } catch {
-      /* consent still works for this turn */
-    }
+    const permitted = approved || preferences.get("micConsent." + providerName) === "on";
     if (!permitted) {
       setConsent(providerIndex);
       return;
@@ -497,21 +493,14 @@ export default function Speak(p: Props) {
     token.current++;
     try {
       await session.controller.online.settle();
-      await new IndexedDbRepository().clearAll();
+      await session.clear();
       session.controller.cancel();
       session.controller.online.reset();
-      try {
-        localStorage.removeItem("sakshi.micConsent");
-        localStorage.removeItem("sakshi.micConsent.sarvam");
-        localStorage.removeItem("sakshi.micConsent.browser");
-        localStorage.removeItem("sakshi.micConsent.livekit.v1");
-        localStorage.removeItem("sakshi.cloudReadback");
-        localStorage.removeItem("sakshi.cloudUnderstanding");
-        setCloudReadback(false);
-        setCloudUnderstanding(false);
-      } catch {
-        /* optional preference */
-      }
+      for (const key of ["micConsent", "micConsent.sarvam", "micConsent.browser",
+        "micConsent.livekit.v1", "cloudReadback", "cloudUnderstanding"])
+        preferences.remove(key);
+      setCloudReadback(false);
+      setCloudUnderstanding(false);
       p.setWorkerName("");
       if (nameRef.current) nameRef.current.value = "";
       setTyped("");
@@ -526,7 +515,7 @@ export default function Speak(p: Props) {
     }
   }
 
-  async function startLive(textOnly = false, audioRequested = p.audioReady && (!textOnly || cloudReadbackAllowed())): Promise<void> {
+  async function startLive(textOnly = false, audioRequested = p.audioReady && (!textOnly || kit.canReadback())): Promise<void> {
     // Serialize upgrades, but re-evaluate the requested capabilities afterwards.
     if (liveStart.current) await liveStart.current;
     const task = connectLive(textOnly, audioRequested);
@@ -714,8 +703,7 @@ export default function Speak(p: Props) {
     }
     if (stage === "transcribing" || stage === "permission") { cancelCapture(); return; }
     if (!offlineMode && (p.speechReady || liveSession.current?.supportsMicrophone)) {
-      let approved = false;
-      try { approved = localStorage.getItem("sakshi.micConsent.livekit.v1") === "on"; } catch { /* ask explicitly */ }
+      const approved = preferences.get("micConsent.livekit.v1") === "on";
       if (approved) void startLive(false).catch(() => setError(t("Live voice failed")));
       else setLiveConsent(true);
     } else if (!offlineMode && cloudUnderstandingAllowed()) {
@@ -1016,9 +1004,9 @@ export default function Speak(p: Props) {
             </div>
             {p.mode === "practice" && (
               <div className="practice-tools">
-                <button className="text-link" onClick={() => p.setMode("real")}>
+                {!p.guest && <button className="text-link" onClick={() => p.setMode("real")}>
                   {t("Exit practice")}
-                </button>
+                </button>}
                 {PRACTICE.map((x, i) => (
                   <button
                     key={x.id}
@@ -1183,15 +1171,8 @@ export default function Speak(p: Props) {
                     else setError(t("Speech not ready"));
                   } else void liveSession.current.setOutput(enabled).catch(() => setError(t("Speech unavailable")));
                 }
-                try {
-                  localStorage.setItem(
-                    "sakshi.cloudReadback",
-                    e.target.checked ? "on" : "off",
-                  );
-                } catch {
-                  /* Off if preferences cannot be saved. */
-                }
-                setCloudReadback(cloudReadbackAllowed());
+                preferences.set("cloudReadback", enabled ? "on" : "off");
+                setCloudReadback(kit.canReadback());
               }}
             />
           </label>
@@ -1208,20 +1189,13 @@ export default function Speak(p: Props) {
                 onChange={(e) => {
                   interpretation.current?.abort();
                   stopLive();
-                  try {
-                    localStorage.setItem(
-                      "sakshi.cloudUnderstanding",
-                      e.target.checked ? "on" : "off",
-                    );
-                  } catch {
-                    /* Off if preferences cannot be saved. */
-                  }
+                  preferences.set("cloudUnderstanding", e.target.checked ? "on" : "off");
                   setCloudUnderstanding(cloudUnderstandingAllowed());
                 }}
               />
             </label>
           )}
-          <div className="settings-row">
+          {!p.guest && <div className="settings-row">
             <span>{t("Try with sample records")}</span>
             <button
               className="text-link"
@@ -1233,7 +1207,7 @@ export default function Speak(p: Props) {
             >
               {t(p.mode === "real" ? "Try practice" : "Exit practice")}
             </button>
-          </div>
+          </div>}
           <div className="device-note">
             <span>{t("On this device")}</span>
             <p>{t("Local records")}</p>
@@ -1255,14 +1229,7 @@ export default function Speak(p: Props) {
           cloud={kit.stt[consent]?.name === "sarvam"}
           close={() => setConsent(null)}
           allow={() => {
-            try {
-              localStorage.setItem(
-                "sakshi.micConsent." + kit.stt[consent]?.name,
-                "on",
-              );
-            } catch {
-              /* Consent applies to this turn. */
-            }
+            preferences.set("micConsent." + kit.stt[consent]?.name, "on");
             setConsent(null);
             void listen(true, consent);
           }}
@@ -1275,13 +1242,9 @@ export default function Speak(p: Props) {
           help={t("Live voice privacy")}
           close={() => setLiveConsent(false)}
           allow={() => {
-            try {
-              localStorage.setItem("sakshi.micConsent.livekit.v1", "on");
-              localStorage.setItem("sakshi.cloudUnderstanding", "on");
-              setCloudUnderstanding(true);
-            } catch {
-              /* consent works for this conversation */
-            }
+            preferences.set("micConsent.livekit.v1", "on");
+            preferences.set("cloudUnderstanding", "on");
+            setCloudUnderstanding(true);
             void startLive().catch(() => setError(t("Live voice failed")));
           }}
         />

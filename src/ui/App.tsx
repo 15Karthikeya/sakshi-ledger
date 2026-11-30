@@ -16,47 +16,38 @@ import Ledger from "./Ledger";
 import Statement from "./Statement";
 import { ui } from "../i18n/ui";
 import { fetchBounded } from "../voice/http";
-
-function preference(key: string) {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-function savePreference(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* Preferences are optional; records use IndexedDB. */
-  }
-}
+import { LANGS, workspacePreferences, type Workspace } from "./preferences";
 
 export type Tab = "speak" | "ledger" | "statement" | "settings";
-const LANGS: { id: Lang; label: string }[] = [
-  { id: "te-IN", label: "తెలుగు" },
-  { id: "hi-IN", label: "हिन्दी" },
-  { id: "en-IN", label: "English" },
-];
 
-export default function App() {
+export default function App({
+  workspace, lang, setLang, onExit, exiting, exitError, demoAccount,
+}: {
+  workspace: Workspace;
+  lang: Lang;
+  setLang: (lang: Lang) => void;
+  onExit: () => void;
+  exiting: boolean;
+  exitError: boolean;
+  demoAccount: boolean;
+}) {
   const [tab, setTab] = useState<Tab>("speak");
   const mainRef = useRef<HTMLElement>(null);
   const previousTab = useRef(tab);
+  useEffect(() => mainRef.current?.focus({ preventScroll: true }), []);
   useEffect(() => {
     if (previousTab.current === tab) return;
     previousTab.current = tab;
     mainRef.current?.scrollTo(0, 0);
     mainRef.current?.focus({ preventScroll: true });
   }, [tab]);
-  const [lang, setLang] = useState<Lang>(
-    () => LANGS.find((l) => l.id === preference("sakshi.lang"))?.id ?? "te-IN",
-  );
+  const guest = workspace.kind === "guest";
+  const preferences = useMemo(() => workspacePreferences(workspace), [workspace]);
   const [ledgerTransaction, setLedgerTransaction] = useState<string>();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [mode, setMode] = useState<Mode>("real");
+  const [mode, setMode] = useState<Mode>(guest ? "practice" : "real");
   const [workerName, setWorkerName] = useState(
-    () => preference("sakshi.name") || "",
+    () => preferences.get("name") || "",
   );
   const [online, setOnline] = useState(navigator.onLine);
   const t = ui(lang);
@@ -76,8 +67,8 @@ export default function App() {
   langRef.current = lang;
 
   const session = useMemo(
-    () => createSession(mode, () => langRef.current),
-    [mode],
+    () => createSession(mode, () => langRef.current, workspace),
+    [mode, workspace],
   );
   useEffect(() => setMessages([]), [session]);
   const currentSession = useRef(session),
@@ -86,12 +77,16 @@ export default function App() {
   // Discovery must never recreate playback and tear down an active conversation.
   const readinessRef = useRef(readiness);
   readinessRef.current = readiness;
-  const kit = useMemo(() => createVoiceKit(() => readinessRef.current.audio), []);
+  const kit = useMemo(() => createVoiceKit(
+    () => readinessRef.current.audio,
+    () => preferences.get("cloudReadback") === "on",
+  ), [preferences]);
   const metrics = useMemo(() => new VoiceMetricsCollector(), []);
 
   const refresh = useCallback(async () => {
     const id = ++refreshId.current;
     try {
+      await session.ready;
       const [employers, txs] = await Promise.all([
         session.ledger.employers(),
         session.ledger.transactions(),
@@ -109,10 +104,6 @@ export default function App() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
-  useEffect(() => {
-    savePreference("sakshi.lang", lang);
-    document.documentElement.lang = lang;
-  }, [lang]);
   useEffect(() => {
     const controller = new AbortController();
     let checking = false;
@@ -158,23 +149,27 @@ export default function App() {
     };
   }, []);
   useEffect(() => {
+    if (!session.revision) return;
     const update = () => {
       if (!document.hidden) void refresh();
     };
-    const storage = (e: StorageEvent) => {
-      if (e.key === "sakshi.revision") update();
+    const recordsChanged = (e: Event) => {
+      if ((e as CustomEvent<string>).detail === session.revision) update();
     };
-    window.addEventListener("sakshi:records", update);
+    const storage = (e: StorageEvent) => {
+      if (e.key === session.revision) update();
+    };
+    window.addEventListener("sakshi:records", recordsChanged);
     window.addEventListener("storage", storage);
     window.addEventListener("focus", update);
     const timer = setInterval(update, 60000);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("sakshi:records", update);
+      window.removeEventListener("sakshi:records", recordsChanged);
       window.removeEventListener("storage", storage);
       window.removeEventListener("focus", update);
     };
-  }, [refresh]);
+  }, [refresh, session.revision]);
 
   const active = records?.session === session ? records : undefined;
   const shared = {
@@ -185,7 +180,7 @@ export default function App() {
     refresh,
     kit,
     metrics,
-    workerName,
+    workerName: workerName || (guest ? t("Guest") : ""),
   };
   const tabs: [Tab, string][] =
     lang === "te-IN"
@@ -239,7 +234,16 @@ export default function App() {
         tabIndex={-1}
         className="min-h-0 flex-1 overflow-y-auto px-5 pb-6"
       >
-        {mode === "practice" && (
+        {guest && (
+          <div className="guest-notice no-print">
+            <p>{t("Guest sample notice")}</p>
+            <button type="button" className="text-link" onClick={onExit}>
+              {t("Go to sign in")}
+            </button>
+          </div>
+        )}
+        {demoAccount && <p className="guest-notice no-print">{t("Demo account notice")}</p>}
+        {mode === "practice" && !guest && (
           <div className="no-print mx-5 mt-2 rounded-lg bg-amber-700 px-3 py-2 text-sm font-semibold text-white">
             {t("Practice notice")}
           </div>
@@ -258,12 +262,12 @@ export default function App() {
             >
               {t("Retry")}
             </button>
-            <button
+            {!guest && <button
               className="mt-2 w-full underline"
               onClick={() => setMode("practice")}
             >
               {t("Try practice")}
-            </button>
+            </button>}
           </div>
         ) : !active ? (
           <p role="status" className="loading-state">
@@ -290,6 +294,15 @@ export default function App() {
                     ))}
                   </select>
                 </label>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={exiting}
+                  onClick={onExit}
+                >
+                  {t(workspace.kind === "account" ? "Sign out" : "Back to welcome")}
+                </button>
+                {exitError && <p role="alert">{t("Sign out error")}</p>}
               </div>
             )}
             <div hidden={tab !== "speak" && tab !== "settings"}>
@@ -304,6 +317,8 @@ export default function App() {
                   setTab("ledger");
                 }}
                 mode={mode}
+                guest={guest}
+                preferences={preferences}
                 setMode={setMode}
                 setTab={(next) => {
                   if (next === "ledger") setLedgerTransaction(undefined);
@@ -319,7 +334,7 @@ export default function App() {
                 readinessReason={readiness.reason}
                 setWorkerName={(n) => {
                   setWorkerName(n);
-                  savePreference("sakshi.name", n);
+                  preferences.set("name", n);
                 }}
               />
             </div>
@@ -331,6 +346,7 @@ export default function App() {
                 {...shared}
                 initialEmployer={statementFor}
                 initialPeriod={statementPeriod}
+                guest={guest}
               />
             )}
           </>

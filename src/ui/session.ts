@@ -3,26 +3,47 @@ import { LedgerService } from "../domain/ledgerService";
 import type { Lang } from "../domain/types";
 import { DeterministicResolver } from "../nlu/parser";
 import { IndexedDbRepository, MemoryRepository } from "../storage/repository";
+import type { Workspace } from "./preferences";
 
 export type Mode = "real" | "practice";
 export interface Session {
   mode: Mode;
   ledger: LedgerService;
   controller: ConversationController;
+  revision?: string;
+  clear: () => Promise<void>;
+  ready: Promise<void>;
 }
 
 /** Real mode = IndexedDB. Practice mode = isolated in-memory records that never touch the real notebook. */
-export function createSession(mode: Mode, getLang: () => Lang): Session {
-  const repo =
-    mode === "real" ? new IndexedDbRepository() : new MemoryRepository();
+export function createSession(mode: Mode, getLang: () => Lang, workspace: Workspace): Session {
+  const repo = mode === "real"
+    ? new IndexedDbRepository(workspace.kind === "account" ? `sakshi-account-${workspace.id}` : undefined)
+    : new MemoryRepository();
   const ledger = new LedgerService(repo);
-  const session = { mode, ledger } as Session;
-  session.controller = new ConversationController({
+  return {
+    mode,
     ledger,
-    resolver: new DeterministicResolver(),
-    getLang,
+    revision: repo instanceof IndexedDbRepository ? repo.revision : undefined,
+    clear: () => repo.clearAll(),
+    ready: workspace.kind === "guest" ? seedGuest(ledger) : Promise.resolve(),
+    controller: new ConversationController({
+      ledger,
+      resolver: new DeterministicResolver(),
+      getLang,
+    }),
+  };
+}
+
+async function seedGuest(ledger: LedgerService) {
+  const employer = await ledger.addEmployer("Lakshmi");
+  await ledger.commit({
+    commandId: "sample-work",
+    employerId: employer.id,
+    date: ledger.today(),
+    earnedPaise: 80_000,
+    paidPaise: 30_000,
   });
-  return session;
 }
 
 export const PRACTICE = [
