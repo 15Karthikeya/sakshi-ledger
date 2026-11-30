@@ -20,6 +20,8 @@ services:
       LIVEKIT_API_KEY: "${LIVEKIT_API_KEY:-devkey}"
       LIVEKIT_API_SECRET: "${LIVEKIT_API_SECRET:-secret}"
       LIVEKIT_BINARY: /usr/local/bin/livekit-server
+      # Local Docker Desktop: prefer the published TCP media path.
+      LIVEKIT_FORCE_TCP: "${LIVEKIT_FORCE_TCP:-true}"
       VOICE_WORKER_PORT: "8788"
       AGENT_NAME: sakshi-voice
       VOICE_IP_PER_MINUTE: "${VOICE_IP_PER_MINUTE:-40}"

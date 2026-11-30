@@ -43,8 +43,14 @@ categories:
       streaming: true
       tool_calling: null
     models:
+      "z-ai/glm-5.3-flash":
+        reasoning_effort: low
+        clear_thinking: true
+        capabilities:
+          streaming: true
+          tool_calling: true
       "meta/llama-3.3-70b-instruct":
         capabilities:
           streaming: true
           tool_calling: null
-    docs: "https://docs.api.nvidia.com/nim/reference/meta-llama-3_3-70b-instruct-infer"
+    docs: "https://build.nvidia.com/z-ai/glm-5-3-flash/modelcard"

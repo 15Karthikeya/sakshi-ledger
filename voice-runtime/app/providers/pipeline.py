@@ -59,9 +59,12 @@ def create_session(
         elif fallback.category == "llm":
             language_model = llm.FallbackAdapter(
                 [language_model, create_llm(fallback)],
-                max_retry_per_llm=0,
+                max_retry_per_llm=options.llm_fallback_retries,
                 attempt_timeout=options.provider_timeout,
                 retry_on_chunk_sent=False,
+                # Once a provider succeeds, keep using it in this conversation.
+                # A recovered primary must not add another timeout/retry cycle
+                # before every follow-up or intermediate tool result.
                 sticky=True,
             )
         else:

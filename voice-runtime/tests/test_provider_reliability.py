@@ -14,6 +14,38 @@ from livekit.agents import (
 CONNECT_OPTIONS = APIConnectOptions()
 
 
+def test_nvidia_primary_preserves_groq_backup_and_uses_one_native_retry():
+    from unittest.mock import patch
+    from app.config.settings import Settings
+    from app.providers.pipeline import create_session
+
+    settings = Settings.from_env({
+        "LIVEKIT_URL": "ws://localhost:7880", "LIVEKIT_API_KEY": "test",
+        "LIVEKIT_API_SECRET": "test-secret", "SARVAM_API_KEY": "test-speech",
+        "NVIDIA_API_KEY": "test-nvidia", "GROQ_API_KEY": "test-groq",
+        "VOICE_PROFILE": "sakshi_sarvam_nvidia",
+        "LLM_FALLBACK_PROVIDER": "groq",
+        "LLM_FALLBACK_COMPATIBLE": "true",
+        "LLM_FALLBACK_MAX_RETRIES": "1",
+    })
+    assert settings.llm.provider == "nvidia"
+    assert settings.llm.model == "z-ai/glm-5.3-flash"
+    assert settings.llm.reasoning_effort == "low"
+    assert settings.llm.clear_thinking is True
+    assert settings.fallbacks[0].reasoning_effort == ""
+    assert settings.llm.base_url == "https://integrate.api.nvidia.com/v1"
+    assert settings.fallbacks[0].base_url == "https://api.groq.com/openai/v1"
+    assert settings.fallbacks[0].model == "openai/gpt-oss-20b"
+    assert settings.fallbacks[0].api_key == "test-groq"
+    assert settings.observability.provider_retries == 0  # Speech retry defaults stay unchanged.
+    with patch("app.providers.pipeline.create_llm", side_effect=[MockLLM(), MockLLM()]), patch("app.providers.pipeline.AgentSession") as session:
+        create_session(settings, input_enabled=False, output_enabled=False)
+    adapter = session.call_args.kwargs["llm"]
+    assert adapter._max_retry_per_llm == 1
+    assert adapter._retry_on_chunk_sent is False
+    assert adapter._sticky is True
+
+
 class MockLLM(llm.LLM):
     def __init__(self, failure=None, partial=False):
         super().__init__()

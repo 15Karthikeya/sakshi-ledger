@@ -135,8 +135,11 @@ async function main() {
     const config = await capture(
       python,
       ["-m", "app.cli", "providers", "doctor", "--offline"],
-      { cwd: runtime, env },
+      // Cold Python/plugin imports can exceed 15s on Windows and Docker.
+      // This is an offline startup probe, not a provider inference timeout.
+      { cwd: runtime, env, timeout: 60000 },
     );
+    if (config.code !== 0) throw new Error("voice_configuration_probe_failed");
     let report;
     try {
       report = JSON.parse(config.output);
@@ -267,6 +270,7 @@ async function main() {
     const known = new Set([
       "setup_required",
       "invalid_voice_configuration",
+      "voice_configuration_probe_failed",
       "missing_llm_credentials",
       "worker_health_port_occupied",
       "media_port_occupied_or_credentials_mismatch",

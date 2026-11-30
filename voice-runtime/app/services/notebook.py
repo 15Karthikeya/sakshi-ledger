@@ -107,7 +107,7 @@ def turn_context(chat_ctx, result):
     users = [i for i, item in enumerate(items)
              if item.type == "message" and item.role == "user"]
     start = users[-20] if len(users) >= 20 else 0
-    tools_start = users[-4] if len(users) >= 4 else 0
+    tools_start = users[-2] if len(users) >= 2 else 0
     # Compact old tool chatter structurally, without another model call. Keep
     # real conversation turns and recent complete call/output pairs. Financial
     # results expire naturally: exact facts must always be queried again.

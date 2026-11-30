@@ -7,9 +7,11 @@ import os
 import sys
 import time
 from dataclasses import replace
+from pathlib import Path
+from logging.handlers import RotatingFileHandler
 
 from livekit.agents import AgentServer, JobContext, cli, room_io
-from livekit.agents.llm import StopResponse
+from livekit.agents.llm import FallbackAdapter, StopResponse
 
 from app.agents.orchestrator import MainAgent
 from app.bootstrap import build_orchestrator
@@ -93,7 +95,29 @@ def language_settings(settings, lang, *, input_enabled=True, output_enabled=True
     )
 
 
+def configure_diagnostics():
+    """Keep only structural diagnostics locally, never transcripts/vendor bodies."""
+    if any(getattr(handler, "sakshi_diagnostics", False) for handler in logger.handlers):
+        return
+    try:
+        directory = Path(__file__).resolve().parents[2] / ".local"
+        directory.mkdir(exist_ok=True)
+        handler = RotatingFileHandler(
+            directory / f"voice-diagnostics-{os.getpid()}.log",
+            maxBytes=512000, backupCount=1, encoding="utf-8",
+        )
+        handler.sakshi_diagnostics = True
+        handler.addFilter(lambda record: record.getMessage().startswith(
+            ("voice_failure ", "voice_metric ", "voice_session_closed ", "voice_provider ")))
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+    except OSError:
+        logger.warning("Local voice diagnostics unavailable")
+
+
 async def voice_session(ctx: JobContext):
+    configure_diagnostics()
     metadata = json.loads(ctx.job.metadata or "{}")
     identity, lang = metadata.get("identity"), metadata.get("lang")
     if not isinstance(identity, str) or not identity or len(identity) > 100:
@@ -124,20 +148,41 @@ async def voice_session(ctx: JobContext):
     )
     agent = SakshiAgent(config, orchestrator, bridge)
 
+    if isinstance(session.llm, FallbackAdapter):
+        @session.llm.on("llm_availability_changed")
+        def availability(event):
+            logger.info("voice_provider model=%s available=%s", event.llm.model, event.available)
+
     @session.on("close")
     def closed(_event):
+        logger.info("voice_session_closed reason=%s", getattr(_event, "reason", "unknown"))
         bridge.close()
         ctx.shutdown(reason="voice_session_closed")
 
     @session.on("error")
     def failed(event):
-        if not getattr(event.error, "recoverable", False):
-            bridge.close()
-            ctx.shutdown(reason="voice_unavailable")
+        error = event.error
+        cause = getattr(error, "error", None)
+        # Log structural diagnostics only: vendor messages can include transcripts,
+        # request bodies or secrets. Preserve native recovery and write guards.
+        recoverable = getattr(error, "recoverable", False)
+        logger.error(
+            "voice_failure stage=%s cause=%s status=%s recoverable=%s",
+            getattr(error, "type", "unknown"),
+            type(cause).__name__ if cause is not None else type(error).__name__,
+            getattr(cause, "status_code", None),
+            recoverable,
+        )
+        # The native AgentSession counts consecutive stage errors and closes
+        # only after its configured limit. Closing here on the first failed
+        # response bypassed that recovery policy and discarded the live turn.
+        # Its close event above remains the sole session shutdown owner.
 
     @session.on("metrics_collected")
     def metrics(event):
         metric = event.metrics
+        if metric.type == "vad_metrics":
+            return
         timings = {
             name: value
             for name in (
@@ -147,10 +192,20 @@ async def voice_session(ctx: JobContext):
                 "end_of_utterance_delay",
                 "transcription_delay",
                 "tokens_per_second",
+                "prompt_tokens",
+                "prompt_cached_tokens",
+                "completion_tokens",
+                "reasoning_tokens",
+                "total_tokens",
             )
             if isinstance((value := getattr(metric, name, None)), (int, float))
         }
-        logger.info("voice_metric type=%s timings=%s", metric.type, timings)
+        metadata = getattr(metric, "metadata", None)
+        logger.info(
+            "voice_metric type=%s provider=%s model=%s timings=%s",
+            metric.type, getattr(metadata, "model_provider", None),
+            getattr(metadata, "model_name", None), timings,
+        )
 
     @session.on("user_state_changed")
     def user_state(event):

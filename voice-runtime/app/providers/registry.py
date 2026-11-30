@@ -32,6 +32,8 @@ class ModelMetadata:
     languages: tuple[str, ...] = ()
     api_version: str = ""
     evidence: str = "documented"
+    reasoning_effort: str = ""
+    clear_thinking: bool | None = None
 
 
 @dataclass(frozen=True)

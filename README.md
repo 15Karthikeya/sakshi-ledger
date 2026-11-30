@@ -222,6 +222,26 @@ tested, per instruction. Its regression code is updated for later verification.
 
 ## Unified conversations
 
+The `.env.example` selects `VOICE_PROFILE=sakshi_sarvam_nvidia`: Sarvam speech
+and NVIDIA-hosted GLM-5.3-Flash, with the existing Groq catalog model configured as backup.
+Model selections live in `voice-runtime/config/profiles/sakshi_sarvam_nvidia.yaml`;
+endpoints live in `voice-runtime/config/providers/nvidia.yaml` and `groq.yaml`.
+Sarvam STT/TTS models, voice and language are also selected in that profile;
+its supported options live in `voice-runtime/config/providers/sarvam.yaml`.
+Keep credentials and fallback/retry switches in `.env`; model and endpoint overrides
+are unnecessary. Supply NVIDIA_API_KEY and GROQ_API_KEY once each. The fallback resolves its
+provider credential automatically; LLM_FALLBACK_API_KEY remains an optional override. For Groq-only use `sakshi_sarvam_groq` and remove the
+`LLM_FALLBACK_*` settings.
+`LLM_FALLBACK_MAX_RETRIES=1` uses the native SDK's initial attempt plus one retry
+for retryable errors before advancing to the backup. This retry limit applies to
+each LLM in the fallback chain, so Groq also has at most one retry. Speech retry
+settings are unchanged. Partial text/tool output is never automatically replayed
+against another provider. Permanent errors can skip directly to fallback. Native
+availability tracking can temporarily skip an unavailable primary and probes its
+recovery; a successful backup remains preferred within the current conversation
+to avoid repeated primary timeouts. A new conversation starts with the primary. No custom inference
+loop is added. This configuration has not yet been tested with a complete microphone-to-speaker conversation.
+
 Consented online typing and speech use one native AgentSession and LLM tool loop.
 Typing bypasses STT. Muting the microphone keeps the conversation connected; a
 text-only connection upgrades through a new native room when microphone publishing
@@ -247,3 +267,7 @@ no approval. Offline compatibility is labelled and explicitly selectable; a fail
 online send is never silently parsed locally. Unsent text remains available for retry.
 
 See [conversation boundaries and verification limits](docs/CONVERSATION.md).
+
+Local Docker Desktop voice uses LiveKit TCP media on port 7881 by default to
+avoid unreliable host-to-container UDP paths. Set `LIVEKIT_FORCE_TCP=false`
+to restore UDP candidates. This affects transport only, not model selection.

@@ -283,3 +283,23 @@ describe("main financial safeguards through native tools", () => {
     expect((await a.ledger.summary()).earnedPaise).toBe(110000);
   });
 });
+
+
+it("revises one new-employer draft to yesterday and keeps it through a greeting", async () => {
+  const a = make();
+  a.state.now = new Date("2026-11-30T10:00:00");
+  await turn(a.gateway, "Work for a new test employer today, 800 rupees", "first");
+  const first = await command(a.gateway, { operation: "prepare_entry", employerName: "Test employer",
+    earned: "800", work: "plumbing", date: "2026-11-30" }, "prepare", "first") as any;
+  const draft = first.reply.draft;
+  await turn(a.gateway, "New employer; change the date to yesterday", "correct");
+  const changed = await command(a.gateway, { operation: "revise_entry", draftId: draft.id,
+    revision: draft.version, date: "2026-11-29" }, "revise", "correct") as any;
+  expect(changed.reply.draft.id).toBe(draft.id);
+  expect(changed.reply.draft.date).toBe("2026-11-29");
+  const greeting = await turn(a.gateway, "Hello", "greeting") as any;
+  expect(greeting.generate).toBe(true);
+  expect(greeting.context.draft.id).toBe(draft.id);
+  expect(greeting.context.tasks).toHaveLength(1);
+  expect(await a.ledger.transactions()).toHaveLength(0);
+});

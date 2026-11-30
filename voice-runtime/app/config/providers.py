@@ -28,6 +28,8 @@ class ProviderConfig:
     language: str = "en"
     voice: str = ""
     keyterms: tuple[str, ...] = field(default=(), repr=False)
+    reasoning_effort: str = ""
+    clear_thinking: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -113,7 +115,10 @@ def resolve_provider(
     if category == "llm" and name == "openai_compatible":
         if base_url.rstrip("/") != spec.base_url and not optional("LLM_MODEL"):
             raise ConfigurationError("LLM_MODEL is required for a custom LLM_BASE_URL")
+    metadata = spec.model_metadata.get(model)
     config = ProviderConfig(
+        reasoning_effort=metadata.reasoning_effort if metadata else "",
+        clear_thinking=metadata.clear_thinking if metadata else None,
         category=category,
         provider=name,
         model=model,
@@ -198,9 +203,16 @@ def resolve_fallbacks(
             continue
         # Retain the registry's exact-name lookup for fallback selections.
         spec = _get_spec(category, name, provider_registry)
-        key = values.get(f"{prefix}_FALLBACK_API_KEY", "").strip()
+        # Reuse the selected provider's credential unless a separate backup
+        # credential was explicitly configured. Never reuse the primary key.
+        key = (
+            values.get(f"{prefix}_FALLBACK_API_KEY", "").strip()
+            or values.get(spec.api_key_env, "").strip()
+        )
         if not key:
-            raise ConfigurationError(f"{prefix}_FALLBACK_API_KEY is required")
+            raise ConfigurationError(
+                f"{spec.api_key_env} or {prefix}_FALLBACK_API_KEY is required"
+            )
         if values.get(f"{prefix}_FALLBACK_COMPATIBLE", "false") != "true":
             raise ConfigurationError(
                 f"{prefix}_FALLBACK_COMPATIBLE=true requires operator verification "

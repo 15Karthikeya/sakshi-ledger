@@ -17,6 +17,8 @@ class StrictModel(BaseModel):
 
 
 class ModelEntry(StrictModel):
+    reasoning_effort: Literal["", "low", "high", "max"] = ""
+    clear_thinking: bool | None = None
     capabilities: dict[str, bool | str | None]
     voice: str = ""
     language: str = "en"
@@ -153,6 +155,8 @@ def register_catalogs(target, directory: Path = CONFIG_ROOT / "providers"):
                     languages=tuple(model.languages),
                     api_version=model.api_version,
                     evidence=model.evidence,
+                    reasoning_effort=model.reasoning_effort,
+                    clear_thinking=model.clear_thinking,
                 )
                 for name, model in entry.models.items()
             }

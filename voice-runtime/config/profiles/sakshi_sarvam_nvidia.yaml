@@ -1,0 +1,15 @@
+version: 1
+name: sakshi_sarvam_nvidia
+stt:
+  provider: sarvam
+  model: "saaras:v4"
+  language: te-IN
+llm:
+  provider: nvidia
+  model: "z-ai/glm-5.3-flash"
+tts:
+  provider: sarvam
+  model: "bulbul:v3"
+  voice: shubh
+  language: te-IN
+turn_detection: vad

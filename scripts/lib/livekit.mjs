@@ -115,6 +115,7 @@ export function mediaConfig(env) {
   const target = path.join(destination, "runtime.yaml");
   fs.mkdirSync(destination, { recursive: true });
   // JSON is valid YAML. Quoting prevents credentials/config values becoming YAML syntax.
+  const forceTcp = env.LIVEKIT_FORCE_TCP === "true";
   const config = {
     port,
     bind_addresses: [env.SAKSHI_CONTAINER === "true" ? "0.0.0.0" : "127.0.0.1"],
@@ -124,7 +125,8 @@ export function mediaConfig(env) {
       use_external_ip: false,
       enable_loopback_candidate: true,
       tcp_port: port + 1,
-      udp_port: port + 2,
+      udp_port: forceTcp ? 0 : port + 2,
+      force_tcp: forceTcp,
     },
   };
   fs.writeFileSync(target, JSON.stringify(config, null, 2), { mode: 0o600 });
