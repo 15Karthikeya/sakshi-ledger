@@ -188,9 +188,10 @@ Docker host advertisement, UDP/TCP bindings and portable launchers are retained.
 
 Source inspection found that the online path created employers before financial
 persistence, and the offline path still separately approved/created employers.
-Those paths now use the atomic commit described above. A completed single-intention
-save is a terminal verified receipt even when the model omits `finalResponse`;
-other pending intentions still require continuation. Explicit Save stays on the
+Those paths now use the atomic commit described above. A verified save is terminal
+only with explicit `finalResponse=true` and no unfinished notebook tasks. An omitted
+or false flag preserves model continuation, including for intentions not prepared
+yet; pending tasks from other turns also prevent terminal delivery. Explicit Save stays on the
 validated device path and may read back the persisted result without inference.
 
 A visibility callback could attempt presentation while input was pending and

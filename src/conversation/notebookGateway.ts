@@ -323,12 +323,14 @@ export class NotebookGateway {
         throw new Error("Stale proposal");
       await this.replied(reply);
       // Exact amounts/answers and current draft. No arbitrary DB access.
-      const pending = (await this.controller.online.context()).tasks.filter(task => task.originTurnId === reply.draft?.originTurnId);
+      const pending = (await this.controller.online.context()).tasks;
       // These are verified tool outcomes, never model-claimed success. Multiple
       // intentions/history inspections still need the native model's next step.
       const readOnlyAnswer = command.operation === "query_balance" || command.operation === "generate_statement";
-      const verifiedSave = (!!reply.saved?.length || !!reply.alreadySaved) && !reply.expectsAnswer && !pending.length;
-      const terminal = (verifiedSave || command.finalResponse === true) && (readOnlyAnswer || (!reply.expectsAnswer && !pending.length)) && !!reply.say &&
+      // Persistence alone cannot establish that the user's entire request is
+      // answered (including intentions not prepared yet). Require the model's
+      // explicit completion signal AND no unfinished device-owned tasks.
+      const terminal = command.finalResponse === true && !pending.length && (readOnlyAnswer || !reply.expectsAnswer) && !!reply.say &&
         ((!!reply.saved?.length || !!reply.alreadySaved) || command.operation === "cancel_entry" ||
          command.operation === "query_balance" || command.operation === "generate_statement");
       return { reply: voiceReply(reply), delivery: terminal ? "terminal" : "continue" };

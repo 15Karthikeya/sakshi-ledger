@@ -83,18 +83,18 @@ describe("native notebook tool integration", () => {
     expect(await a.ledger.transactions()).toMatchObject([{ amountPaise: 50000 }]);
   });
 
-  it("uses a separate local review to add the employer and then save the entry", async () => {
+  it("uses one local financial review and creates the employer only with the approved entry", async () => {
     const a = make();
     await turn(a.gateway, "I earned 500 from Sharma");
     await a.gateway.handle({ action: "model_limited", turnId: "t1" });
-    expect(a.replies.at(-1)).toMatchObject({ phase: "CLARIFYING", localReviewId: expect.any(String) });
-    const employerReview = a.replies.at(-1).localReviewId;
-    await a.gateway.handle({ action: "turn", turnId: "employer", text: "yes", heardReviewId: employerReview });
+    expect(a.replies.at(-1)).toMatchObject({ phase: "CONFIRMING", localReviewId: expect.any(String),
+      draft: { employerName: "Sharma", earnedPaise: 50000 } });
     const financialReview = a.replies.at(-1).localReviewId;
-    expect(financialReview).not.toBe(employerReview);
+    expect(await a.ledger.employers()).toHaveLength(0);
     expect(await a.ledger.transactions()).toHaveLength(0);
     await a.gateway.handle({ action: "turn", turnId: "save", text: "yes", heardReviewId: financialReview });
     expect(await a.ledger.transactions()).toMatchObject([{ amountPaise: 50000 }]);
+    expect(await a.ledger.employers()).toMatchObject([{ name: "Sharma" }]);
   });
 
   it("does not reinterpret an approval after the cloud ledger write", async () => {

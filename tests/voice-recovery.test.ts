@@ -11,7 +11,7 @@ function conversation() {
 }
 
 describe("native recovery and verified financial delivery", () => {
-  it("ends a single verified save without an optional model delivery hint", async () => {
+  it.each([undefined, false, true])("respects finalResponse=%s on a verified save", async (finalResponse) => {
     const a = conversation();
     await a.turn("earning", "I earned 8000 from Rahul");
     const prepared = await a.command("earning", { operation: "prepare_entry", employerName: "Rahul", earned: "8000" });
@@ -19,10 +19,27 @@ describe("native recovery and verified financial delivery", () => {
     a.ctl.online.presentReview(prepared.reply.reviewId);
     await a.turn("permission", "yes");
     const saved = await a.command("permission", { operation: "respond_to_review", draftId: prepared.reply.draft.id,
-      revision: prepared.reply.draft.version, reviewId: prepared.reply.reviewId, decision: "approve", evidence: "yes" });
-    expect(saved.delivery).toBe("terminal");
+      revision: prepared.reply.draft.version, reviewId: prepared.reply.reviewId, decision: "approve", evidence: "yes",
+      ...(finalResponse === undefined ? {} : { finalResponse }) });
+    expect(saved.delivery).toBe(finalResponse === true ? "terminal" : "continue");
     expect(await a.ledger.employers()).toHaveLength(1);
     expect((await a.ledger.transactions())[0]).toMatchObject({ amountPaise: 800000, type: "WORK_LOGGED" });
+  });
+
+  it("continues after saving when another intention from a different turn remains", async () => {
+    const a = conversation();
+    await a.turn("earlier", "I worked for Sita");
+    await a.command("earlier", { operation: "prepare_entry", employerName: "Sita" });
+    await a.turn("earning", "Also earned 8000 from Rahul");
+    const prepared = await a.command("earning", { operation: "prepare_entry", employerName: "Rahul", earned: "8000", newTask: true });
+    a.ctl.online.presentReview(prepared.reply.reviewId);
+    await a.turn("permission", "yes");
+    const saved = await a.command("permission", { operation: "respond_to_review", draftId: prepared.reply.draft.id,
+      revision: prepared.reply.draft.version, reviewId: prepared.reply.reviewId, decision: "approve", evidence: "yes", finalResponse: true });
+    expect(saved.reply.saved).toBe(true);
+    expect(saved.delivery).toBe("continue");
+    expect((await a.ctl.online.context()).tasks).toMatchObject([{ employerName: "Sita" }]);
+    expect(await a.ledger.transactions()).toHaveLength(1);
   });
 
   it("keeps a presented review available after a delayed response-start checkpoint", async () => {

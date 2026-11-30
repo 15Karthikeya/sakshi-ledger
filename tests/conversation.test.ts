@@ -109,13 +109,15 @@ describe("conversation", () => {
     expect(r.balances?.[0].kind).toBe("ADVANCE");
     expect(r.say).toContain("advance");
   });
-  it("unknown employer asks to add; ambiguous employers ask which", async () => {
+  it("reviews a new employer with its entry once; ambiguous employers ask which", async () => {
     const s = setup();
     let r = await s.ctl.handle("Gupta ji ke ghar 300 ka kaam kiya");
-    expect(r.say).toContain("Gupta"); expect(r.phase).toBe("CLARIFYING");
-    await s.ctl.handle("yes");
+    expect(r.say).toContain("Gupta"); expect(r.phase).toBe("CONFIRMING");
+    expect(await s.ledger.employers()).toHaveLength(0);
+    expect(await s.ledger.transactions()).toHaveLength(0);
     await s.ctl.handle("yes");
     expect((await s.ledger.employers())[0].name).toBe("Gupta");
+    expect(await s.ledger.transactions()).toMatchObject([{ amountPaise: 30000, type: "WORK_LOGGED" }]);
     await s.ledger.addEmployer("Sharma", "Banjara Hills"); await s.ledger.addEmployer("Sharma", "Madhapur");
     r = await s.ctl.handle("Sharma ji ke ghar 500 ka kaam kiya");
     expect(r.say).toContain("Banjara Hills");
