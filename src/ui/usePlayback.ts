@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Lang } from "../domain/types";
 import type { VoiceKit } from "./voice";
-import { cloudReadbackAllowed } from "./voice";
 
 export function usePlayback(kit: VoiceKit, lang: Lang, context: string) {
   const [speaking, setSpeaking] = useState(false);
@@ -28,7 +27,7 @@ export function usePlayback(kit: VoiceKit, lang: Lang, context: string) {
     };
   }, [kit, lang, context]);
   async function speak(text: string) {
-    if (!cloudReadbackAllowed()) {
+    if (!kit.canReadback()) {
       setConsentRequired(true);
       return;
     }

@@ -10,6 +10,7 @@ export interface VoiceKit {
   stt: SpeechRecognitionProvider[];
   tts: SpeechSynthesisProvider[];
   playback: SpeechPlayback;
+  canReadback: () => boolean;
 }
 
 // Permission prompts may outlive the screen. Hold ownership until capture settles.
@@ -34,7 +35,10 @@ export function cloudReadbackAllowed(): boolean {
 }
 
 /** No-key speech compatibility and readback through the unified native runtime. */
-export function createVoiceKit(runtimeAvailable: boolean | (() => boolean)): VoiceKit {
+export function createVoiceKit(
+  runtimeAvailable: boolean | (() => boolean),
+  canReadback = cloudReadbackAllowed,
+): VoiceKit {
   const stt: SpeechRecognitionProvider[] = [];
   const tts: SpeechSynthesisProvider[] = [];
   if (runtimeAvailable) tts.push(new RuntimeReadback(typeof runtimeAvailable === "function" ? runtimeAvailable : () => runtimeAvailable));
@@ -45,15 +49,7 @@ export function createVoiceKit(runtimeAvailable: boolean | (() => boolean)): Voi
   return {
     stt,
     tts,
-    playback: new SpeechPlayback(tts, provider => provider.isAvailable() && cloudReadbackAllowed()),
+    playback: new SpeechPlayback(tts, provider => provider.isAvailable() && canReadback()),
+    canReadback,
   };
-}
-
-/** Local mode has no model request; a cloud text conversation uses the voice runtime. */
-export function cloudUnderstandingAllowed() {
-  try {
-    return localStorage.getItem("sakshi.cloudUnderstanding") === "on";
-  } catch {
-    return false;
-  }
 }
