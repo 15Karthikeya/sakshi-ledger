@@ -197,10 +197,36 @@ Compose reads this file at runtime; it is excluded from the image build context.
 Provider keys stay server-side. With no `.env` or keys, the local notebook still
 starts and health reports advanced assistance unavailable.
 
+For automatic host IPv4 detection, run the launcher from the project directory:
+
 ```powershell
-docker compose up -d --build
-docker compose logs -f sakshi
+# Windows (PowerShell or Command Prompt)
+.\start-docker.cmd -d
 ```
+
+```sh
+# Linux/macOS
+sh ./start-docker.sh -d
+```
+
+Both launchers run `docker compose up --build`, forwarding additional arguments
+such as `-d`. They preserve an explicit `LIVEKIT_HOST_IP` from the terminal or
+root `.env` (terminal takes precedence). Otherwise they detect the active IPv4
+route without sending network traffic and pass its address to Compose. If
+detection is unavailable, they print a message and use `127.0.0.1`. No additional
+packages are required; Windows uses built-in PowerShell, Linux uses `ip` when
+available, and macOS uses `route`/`ipconfig`. Launchers do not modify `.env`.
+
+The standard hackathon startup remains supported without `.env` or secret keys:
+
+```sh
+docker compose up --build
+```
+
+This direct command uses loopback media unless `LIVEKIT_HOST_IP` is configured;
+use a launcher for automatic detection. Read logs with
+`docker compose logs -f sakshi`. Ordinary restarts can use `docker compose up -d`
+with the same explicit `LIVEKIT_HOST_IP` to reuse the image.
 
 Open **http://localhost:3000** and grant microphone permission. Compose 2.24 or newer
 is required for the optional env file. App port 3000 and signalling port 7880 bind
@@ -209,8 +235,8 @@ only to host loopback. Media ports 7881 TCP and 7882 UDP bind to `LIVEKIT_HOST_I
 advertisement enabled. UDP is enabled with TCP fallback; `LIVEKIT_FORCE_TCP=true`
 is an optional TCP-only override. Worker health remains private.
 
-On Docker Desktop, if loopback media fails, set `LIVEKIT_HOST_IP` to your computer's
-active LAN IPv4 address from `ipconfig`, in root `.env` or the terminal environment:
+To override detection, set `LIVEKIT_HOST_IP` to your computer's active LAN IPv4
+address in root `.env` or the terminal environment. For example, in PowerShell:
 
 ```powershell
 $env:LIVEKIT_HOST_IP = "<your-host-IPv4-address>"
@@ -218,7 +244,9 @@ docker compose up -d --force-recreate
 ```
 
 Use a concrete address assigned to your host, not `0.0.0.0` or the container IP.
-Update it after network/DHCP changes. Allow media ports through your local firewall
+Automatic detection runs each time a launcher starts; update explicit addresses
+after network/DHCP changes. On VPNs or hosts with multiple interfaces, explicitly
+select the host address if the preferred route is unsuitable. Allow media ports through your local firewall
 if needed. App/signalling still use localhost, so this remains a Docker-host setup,
 not phone/LAN app access or public hosting. Microphone capture requires a browser
 secure context; localhost is supported. Native `npm run backend` retains loopback
@@ -350,6 +378,8 @@ needs a routable host candidate. `LIVEKIT_FORCE_TCP=true` restricts media to TCP
 These settings affect transport only, not model selection. The permanent networking
 integration was implemented without rebuilding Docker or running runtime tests;
 the successful voice result reported by the user used the temporary override.
+The portable launchers were added without rebuilding Docker or executing startup
+or extensive tests.
 
 
 ## Conversational reliability follow-up (implementation, not end-to-end verification)

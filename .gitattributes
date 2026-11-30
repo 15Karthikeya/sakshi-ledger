@@ -1,0 +1,2 @@
+# Keep the portable shell launcher runnable after Windows checkouts.
+start-docker.sh text eol=lf
