@@ -5,6 +5,7 @@ confirm approval, mutate records, or choose the linked actor.
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -65,6 +66,15 @@ class NotebookBridge:
             if not isinstance(result, dict):
                 raise ValueError
             if result.get("error"):
+                if action == "command":
+                    # Allowlisted structural reasons only; never log payloads or
+                    # arbitrary remote error messages/financial contents.
+                    reason = result.get("reason")
+                    known = {"Conflicting amounts", "Conflicting employer", "Invalid INR amount",
+                             "Invalid date", "Invalid field", "Unexpected command field", "Unknown operation",
+                             "Fields conflict with the requested action"}
+                    logging.getLogger("sakshi.voice").warning(
+                        "notebook_command_rejected reason=%s", reason if isinstance(reason, str) and reason in known else "proposal_rejected")
                 raise ToolFailure(result.get("code", "proposal_rejected"), result.get("message", "Check the notebook."))
             return result
         except (asyncio.CancelledError, ToolFailure):
@@ -108,7 +118,18 @@ class NotebookBridge:
         if turn_id != self.turn_id:
             raise ToolFailure("stale_turn", "The user has moved to a new request.")
         self.last_activity = time.monotonic()
-        result = await self.call("command", turnId=turn_id, callId=call_id, command=command)
+        if not isinstance(call_id, str) or not call_id:
+            raise ToolFailure("invalid_tool_call", "A nonempty native tool call ID is required.")
+        # Provider IDs are opaque (Sarvam may include punctuation). Only the RPC
+        # envelope uses this stable bounded identifier. Offers below retain the
+        # ORIGINAL native ID for function_tools_executed correlation.
+        transport_id = "call_" + hashlib.sha256(call_id.encode("utf-8")).hexdigest()
+        try:
+            result = await self.call("command", turnId=turn_id, callId=transport_id, command=command)
+        except ToolFailure:
+            self.review_offer = None
+            self.terminal_offer = None
+            raise
         reply = result.get("reply", {})
         review = reply.get("review", {})
         self.review_offer = (call_id, turn_id, review, reply.get("say", "")) if review.get("status") == "prepared" else None

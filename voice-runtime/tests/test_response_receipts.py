@@ -4,7 +4,26 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 import pytest
 
-from app.services.notebook import install_response_receipts, install_notebook_rpc
+from app.services.notebook import NotebookBridge, install_response_receipts, install_notebook_rpc
+
+
+def test_provider_call_ids_are_normalized_without_losing_native_correlation():
+    async def check():
+        bridge = NotebookBridge(None, "worker")
+        bridge.turn_id = "turn"
+        bridge.call = AsyncMock(return_value={"reply": {"review": {"id": "review", "revision": 1, "status": "prepared"}, "say": "review"}})
+        native_id = "functions.notebook_command:0/provider.call+1"
+        await bridge.command({"operation": "prepare_entry"}, native_id, "turn")
+        transport_id = bridge.call.call_args.kwargs["callId"]
+        assert transport_id.startswith("call_") and len(transport_id) == 69
+        assert transport_id.replace("_", "").isalnum()
+        assert bridge.review_offer[0] == native_id
+        await bridge.command({"operation": "prepare_entry"}, native_id, "turn")
+        assert bridge.call.call_args.kwargs["callId"] == transport_id
+        bridge.call.return_value = {"reply": {"say": "Verified balance"}, "delivery": "terminal"}
+        await bridge.command({"operation": "respond_to_review"}, native_id, "turn")
+        assert bridge.terminal_offer[0] == native_id
+    asyncio.run(check())
 
 
 def bridge_state(**fields):

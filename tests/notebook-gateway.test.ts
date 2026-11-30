@@ -36,6 +36,46 @@ async function authorize(a: ReturnType<typeof make>, text = "yes", turnId = "app
     revision: offered.draft.version, reviewId: offered.reviewId, evidence: text, decision: "approve" }, crypto.randomUUID(), turnId) as Promise<any>;
 }
 describe("native notebook tool integration", () => {
+  it("transport dry run: earned preview/save, payment preview/save and verified balance", async () => {
+    const a = make();
+    await turn(a.gateway, "Rahul, 800 earned yesterday", "work");
+    const work: any = await command(a.gateway, { operation: "prepare_entry", employerName: "Rahul", earned: "800", date: "2026-11-27" }, "work-call", "work");
+    a.ctl.online.presentReview(work.reply.reviewId);
+    const saveWork: any = await authorize(a, "yes", "work-approval");
+    expect(saveWork.reply.balances[0].balancePaise).toBe(80000);
+    await turn(a.gateway, "Received 300 from Rahul", "payment");
+    const payment: any = await command(a.gateway, { operation: "prepare_entry", employerName: "Rahul", received: "300" }, "payment-call", "payment");
+    a.ctl.online.presentReview(payment.reply.reviewId);
+    await turn(a.gateway, "yes", "payment-approval");
+    const approval = { operation: "respond_to_review", draftId: payment.reply.draft.id, revision: payment.reply.draft.version,
+      reviewId: payment.reply.reviewId, evidence: "yes", decision: "approve", finalResponse: true };
+    const saved: any = await command(a.gateway, approval, "save-call", "payment-approval");
+    expect(saved.delivery).toBe("terminal");
+    expect(saved.reply.balances[0].balancePaise).toBe(50000);
+    expect(saved.reply.say).toContain("500");
+    expect(await command(a.gateway, approval, "save-call", "payment-approval")).toEqual(saved);
+    expect(await a.ledger.transactions()).toHaveLength(2);
+    await turn(a.gateway, "How much does Rahul owe me?", "query");
+    const query: any = await command(a.gateway, { operation: "query_balance", employerName: "Rahul", finalResponse: true }, "query-call", "query");
+    expect(query.reply.queryResult.rows[0].valuePaise).toBe(50000);
+    expect(query.delivery).toBe("terminal");
+    expect(a.ctl.online.currentReply()?.draft).toBeUndefined();
+  });
+
+  it("transport dry run: rejected fields retain facts and allow correction in the same turn", async () => {
+    const a = make();
+    await turn(a.gateway, "Rahul earned 800 yesterday");
+    await command(a.gateway, { operation: "prepare_entry", employerName: "Rahul", earned: "800", date: "2026-11-27" });
+    const original = a.ctl.online.currentReply()!.draft!;
+    const rejected: any = await command(a.gateway, { operation: "revise_entry", draftId: original.id,
+      revision: original.version, earned: "800", amount: "800" }, "bad-fields");
+    expect(rejected).toMatchObject({ error: true, code: "invalid_command", reason: "Conflicting amounts" });
+    expect(rejected.draft).toMatchObject({ id: original.id, version: original.version, earnedPaise: 80000, date: "2026-11-27" });
+    expect(a.ctl.online.actions().canSave).toBe(false);
+    expect(await command(a.gateway, { operation: "revise_entry", draftId: original.id, revision: original.version, earned: "800" }, "corrected"))
+      .toMatchObject({ reply: { draft: { id: original.id, status: "review" } } });
+    expect(await a.ledger.transactions()).toHaveLength(0);
+  });
   it("keeps a rate-limited voice entry and its confirmation in the local pipeline", async () => {
     const a = make();
     await a.ledger.addEmployer("Sharma");
@@ -147,7 +187,7 @@ describe("native notebook tool integration", () => {
       { operation: "commit", earned: "500" },
       { operation: "prepare_entry", earned: "500", confirmed: true },
     ])
-      await expect(command(a.gateway, value)).rejects.toThrow();
+      expect(await command(a.gateway, value)).toMatchObject({ error: true, code: "invalid_command" });
     await expect(
       a.gateway.handle({
         action: "command",
@@ -209,9 +249,8 @@ describe("native notebook tool integration", () => {
     const a = make();
     await turn(a.gateway, "work 500");
     await turn(a.gateway, "actually 600", "t2");
-    await expect(
-      command(a.gateway, { operation: "prepare_entry", earned: "500" }),
-    ).rejects.toThrow("Stale");
+    expect(await command(a.gateway, { operation: "prepare_entry", earned: "500" }))
+      .toMatchObject({ error: true, code: "stale_tool_call" });
     await expect(turn(a.gateway, "other", "t2")).rejects.toThrow("Conflicting");
     a.gateway.close();
     await expect(turn(a.gateway, "yes", "t3")).rejects.toThrow();
@@ -226,9 +265,8 @@ describe("native notebook tool integration", () => {
     };
     await Promise.all([command(a.gateway, v), command(a.gateway, v)]);
     expect(a.replies).toHaveLength(1);
-    await expect(command(a.gateway, { ...v, earned: "600" })).rejects.toThrow(
-      "Conflicting",
-    );
+    expect(await command(a.gateway, { ...v, earned: "600" }))
+      .toMatchObject({ error: true, code: "conflicting_tool_call" });
   });
   it("asks about unknown employers and never fabricates a saved balance", async () => {
     const a = make();
@@ -250,9 +288,8 @@ describe("native notebook tool integration", () => {
       earned: "500",
     });
     await review(a);
-    await expect(
-      command(a.gateway, { operation: "revise_entry", amount: "NaN" }, "bad"),
-    ).rejects.toThrow();
+    expect(await command(a.gateway, { operation: "revise_entry", amount: "NaN" }, "bad"))
+      .toMatchObject({ error: true, code: "invalid_command" });
     await turn(a.gateway, "yes", "t2");
     expect(await a.ledger.transactions()).toHaveLength(0);
   });

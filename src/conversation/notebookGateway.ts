@@ -283,18 +283,24 @@ export class NotebookGateway {
       this.turns.set(v.turnId, { text: v.text, result });
       return result;
     }
-    if (
-      this.local || v.turnId !== this.turn ||
-      typeof v.callId !== "string" ||
-      !/^[\w-]{1,128}$/.test(v.callId)
-    )
-      throw new Error("Stale tool call");
+    if (this.local || v.turnId !== this.turn)
+      return this.rejection("stale_tool_call", "The user turn changed. Read current notebook context before proposing another action.");
+    if (typeof v.callId !== "string" || !/^[\w-]{1,128}$/.test(v.callId))
+      return this.rejection("invalid_call_id", "Use the stable bridge-normalized tool call ID.");
     let command;
     try {
       command = validateCommand(v.command);
     } catch (error) {
+      // Revoke the obsolete review, but retain draft identity and every valid
+      // fact. The model can correct this proposal in the SAME admitted turn.
       this.controller.online.invalidate();
-      throw error;
+      const reason = error instanceof Error ? error.message : "Invalid command";
+      const guidance = reason === "Conflicting amounts"
+        ? " Send either amount (unclassified) OR earned/received, never both."
+        : " Correct the rejected fields and retry with a new call ID.";
+      return { ...this.rejection("invalid_command", reason, guidance),
+        draft: this.controller.online.currentReply()?.draft,
+        missing: this.controller.online.currentReply()?.missing };
     }
     const digest = JSON.stringify(
       Object.fromEntries(Object.entries(command).sort()),
@@ -302,7 +308,8 @@ export class NotebookGateway {
     const callKey = `${v.turnId}:${v.callId}`;
     const old = this.calls.get(callKey);
     if (old) {
-      if (old.digest !== digest) throw new Error("Conflicting tool call");
+      if (old.digest !== digest)
+        return this.rejection("conflicting_tool_call", "A tool call ID was reused with different arguments. Retry the corrected proposal with a new call ID.");
       return old.result;
     }
     if (this.calls.size >= 256) this.calls.delete(this.calls.keys().next().value!);
@@ -316,8 +323,8 @@ export class NotebookGateway {
         reply = await this.controller.online.execute(command, v.turnId as string, signal);
       } catch (error) {
         if (this.closed || generation !== this.generation) throw new Error("Obsolete request; inspect the notebook for any committed outcome");
-        return { error: true, code: error instanceof NotebookError ? "proposal_rejected" : "outcome_unconfirmed",
-          message: error instanceof NotebookError ? error.message : "Check the notebook before retrying. No rollback or successful save is assumed." };
+        return this.rejection(error instanceof NotebookError ? "proposal_rejected" : "outcome_unconfirmed",
+          error instanceof NotebookError ? error.message : "Check the notebook before retrying. No rollback or successful save is assumed.");
       }
       if (this.closed || generation !== this.generation)
         throw new Error("Stale proposal");
@@ -337,6 +344,14 @@ export class NotebookGateway {
     })();
     this.calls.set(callKey, { digest, result });
     return result;
+  }
+
+  private rejection(code: string, reason: string, guidance = "") {
+    // These reasons come only from our fixed validation errors, never model
+    // arguments, financial values, transcripts, IDs or credentials.
+    console.warn("notebook_command_rejected", { code, reason });
+    return { error: true, code, reason, message: reason + guidance +
+      " Preserve existing draft facts; use its current ID/revision. A fresh review is required before saving." };
   }
 
   private localTurn(id: string, text: string, heardReviewId?: string | null) {
